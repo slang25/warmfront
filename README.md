@@ -49,7 +49,7 @@ jobs:
   draw:
     runs-on: ubuntu-latest
     steps:
-      - uses: slang25/warmfront@v0.1.0
+      - uses: slang25/warmfront@v0.2.0
 ```
 
 That is all of it: no checkout and no secrets. Each pull request gets one comment, updated on every push.
