@@ -46,7 +46,7 @@ git -C "$work/repo" show "$head:$WARMFRONT_MAP" > "$work/map.json" 2> /dev/null 
   leave "There is no map at $WARMFRONT_MAP yet. Run warmfront survey and have an agent draw one."
 
 "$warmfront" render --repo "$work/repo" --base "$base" --head "$head" --map "$work/map.json" \
-  --title "$title" --site "$server/$repo" --images "@images@" --out "$work/out"
+  --title "$title" --site "$server/$repo" --pull "$pr" --images "@images@" --out "$work/out"
 
 # The drawings live in a commit of their own under refs/warmfront, which clones do not fetch. Each
 # push replaces the last one.

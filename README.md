@@ -9,7 +9,7 @@ Shows what a pull request touches and how far it reaches, as heat over a map of 
 </picture>
 </a>
 
-<sub>[JustSaying #1335](https://github.com/justeattakeaway/JustSaying/pull/1335), which added SNS batch publishing. Click to open it full size, then a dot to open its file.</sub>
+<sub>[JustSaying #1335](https://github.com/justeattakeaway/JustSaying/pull/1335), which added SNS batch publishing. Click to open it full size, then a dot to open its diff, or the code itself if the dot is green.</sub>
 
 - **Orange** is what the pull request changes, hotter with more lines.
 - **Green** is unchanged code that uses it, in JavaScript, TypeScript and C#.

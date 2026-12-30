@@ -25,14 +25,14 @@ pub fn comment(s: Scene, images: str) -> str {
         o.push("\n<details><summary><b>${plural(users.len(), "unchanged file")}</b> $use_ the changed code</summary>\n\n")
         for i in 0..std.num.min(users.len(), LISTED) {
             let u = s.reach.lookup(users[i]) ?? continue
-            let page = page_of(s.links, users[i], false)
+            let page = page_of(s.links, users[i])
             let path = code(users[i])
             o.push("- ${if page.is_empty() { path } else { "[$path]($page#L${u.line})" }}: ${std.text.join([code(n) for n in u.names.slice(0, std.num.min(4, u.names.len()))], ", ")}${if u.names.len() > 4 { " and ${u.names.len() - 4} more" } else { "" }}\n")
         }
         if users.len() > LISTED { o.push("- and ${users.len() - LISTED} more\n") }
         o.push("\n</details>\n")
     }
-    o.push("\n<sub>Orange is what this pull request changes. Green is unchanged code that uses it. Click the map to open it full size, then a dot to open its file.</sub>\n")
+    o.push("\n<sub>Orange is what this pull request changes. Green is unchanged code that uses it. Click the map to open it full size, then a dot to open its diff, or the code itself if the dot is green.</sub>\n")
     o
 }
 

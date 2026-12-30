@@ -14,6 +14,7 @@ warmfront draws a change as heat over a fixed map of the codebase.
   --map FILE     the map (default: .warmfront/map.json in the repository)
   --head REV     the change to draw (default: HEAD)
   --site URL     where live.svg's links go (default: origin's page, if that is on github.com)
+  --pull N       the pull request live.svg's diffs open in (default: a page comparing the two commits)
   --title TEXT   the drawing's title (default: the repository's name)
   --out DIR      where the drawings go (default: .): light.svg and dark.svg to embed,
                  live.svg to open by itself, with a note on each file under the pointer,
@@ -25,7 +26,7 @@ warmfront draws a change as heat over a fixed map of the codebase.
 pub struct BadUsage { message: str }
 pub struct BadMap { message: str }
 
-priv struct Options { verb: str, repo: str = ".", map: str = "", base: str = "", head: str = "HEAD", title: str = "", site: str = "", out: str = ".", images: str = "." }
+priv struct Options { verb: str, repo: str = ".", map: str = "", base: str = "", head: str = "HEAD", title: str = "", site: str = "", pull: str = "", out: str = ".", images: str = "." }
 
 priv fn options(args: Vec<str>) -> Options fails { BadUsage } {
     if args.is_empty() { fail BadUsage { message: "say what to do" } }
@@ -39,6 +40,7 @@ priv fn options(args: Vec<str>) -> Options fails { BadUsage } {
             "--map" => { o.map = v }
             "--base" => { o.base = v }
             "--head" => { o.head = v }
+            "--pull" => { o.pull = v }
             "--title" => { o.title = v }
             "--site" => { o.site = v }
             "--out" => { o.out = v }
@@ -121,7 +123,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.S
             let reach = reached(o.repo, base, head, change)?
             let title = if o.title.is_empty() { atlas.repo.clone() } else { o.title.clone() }
             let site = if o.site.is_empty() { site_of((try git_line(o.repo, ["remote", "get-url", "origin"])).ok() ?? "") } else { o.site.clone() }
-            let s = scene_of(move atlas, title, move files, move change, reach.uses.clone(), Links { site, head: head.clone(), base: base.clone() })
+            let s = scene_of(move atlas, title, move files, move change, reach.uses.clone(), Links { site, head: head.clone(), base: base.clone(), pull: o.pull.clone() })
             std.sys.Fs.make_dir_all(o.out)?
             std.sys.write_text(std.path.join(o.out, "light.svg"), svg(s, Theme.light()))?
             std.sys.write_text(std.path.join(o.out, "dark.svg"), svg(s, Theme.dark()))?
