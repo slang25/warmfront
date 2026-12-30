@@ -1,0 +1,124 @@
+/// Syntax trees of JavaScript, TypeScript and C#, read by tree-sitter (see `vendor/`).
+namespace warmfront
+
+/// One node of a tree. The nodes of a file come in reading order: a node's children follow it, and
+/// `next` is the index after its last descendant.
+@repr(C) @derive(Copy)
+pub struct Node { kind: u32, field: u32, start: u32, end: u32, line: u32, last_line: u32, next: u32, leaf: u32 }
+
+pub extern service TreeSitter {
+    fn kind(which: u32, name: [u8], named: u32) -> u32 = "warmfront_kind"
+    fn field(which: u32, name: [u8]) -> u32 = "warmfront_field"
+    fn parse(which: u32, text: [u8], mut rows: [Node]) -> u64 = "warmfront_parse"
+}
+
+/// The numbers one grammar gives the kinds of node and the fields warmfront looks for.
+pub struct Kinds {
+    program: u32, import: u32, import_statement: u32, specifier: u32, namespace_import: u32, import_clause: u32,
+    export_statement: u32, export_specifier: u32, namespace_export: u32,
+    string: u32, comment: u32, identifier: u32, type_identifier: u32, property: u32, shorthand: u32, shorthand_pattern: u32,
+    call: u32, member: u32, nested_type: u32, nested: u32, declarator: u32, assignment: u32, object_pattern: u32, pair_pattern: u32,
+    lexical: u32, variable: u32, ambient: u32, expression_statement: u32, internal: u32,
+    named: [u32; 8],
+    f_name: u32, f_alias: u32, f_source: u32, f_declaration: u32, f_value: u32, f_function: u32, f_arguments: u32, f_left: u32,
+    f_object: u32, f_property: u32, f_module: u32, f_key: u32,
+}
+
+pub fn kind_id(which: u32, name: str) -> u32 needs { TreeSitter } { TreeSitter.kind(which, std.bytes.of_str(name), 1) }
+pub fn field_id(which: u32, name: str) -> u32 needs { TreeSitter } { TreeSitter.field(which, std.bytes.of_str(name)) }
+
+pub fn kinds_of(which: u32) -> Kinds needs { TreeSitter } {
+    Kinds {
+        program: kind_id(which, "program"), import: kind_id(which, "import"), import_statement: kind_id(which, "import_statement"), specifier: kind_id(which, "import_specifier"), namespace_import: kind_id(which, "namespace_import"), import_clause: kind_id(which, "import_clause"),
+        export_statement: kind_id(which, "export_statement"), export_specifier: kind_id(which, "export_specifier"), namespace_export: kind_id(which, "namespace_export"),
+        string: kind_id(which, "string"), comment: kind_id(which, "comment"), identifier: kind_id(which, "identifier"), type_identifier: kind_id(which, "type_identifier"), property: kind_id(which, "property_identifier"), shorthand: kind_id(which, "shorthand_property_identifier"), shorthand_pattern: kind_id(which, "shorthand_property_identifier_pattern"),
+        call: kind_id(which, "call_expression"), member: kind_id(which, "member_expression"), nested_type: kind_id(which, "nested_type_identifier"), nested: kind_id(which, "nested_identifier"), declarator: kind_id(which, "variable_declarator"), assignment: kind_id(which, "assignment_expression"), object_pattern: kind_id(which, "object_pattern"), pair_pattern: kind_id(which, "pair_pattern"),
+        lexical: kind_id(which, "lexical_declaration"), variable: kind_id(which, "variable_declaration"), ambient: kind_id(which, "ambient_declaration"), expression_statement: kind_id(which, "expression_statement"), internal: kind_id(which, "internal_module"),
+        named: [kind_id(which, "function_declaration"), kind_id(which, "generator_function_declaration"), kind_id(which, "class_declaration"), kind_id(which, "abstract_class_declaration"), kind_id(which, "interface_declaration"), kind_id(which, "type_alias_declaration"), kind_id(which, "enum_declaration"), kind_id(which, "function_signature")],
+        f_name: field_id(which, "name"), f_alias: field_id(which, "alias"), f_source: field_id(which, "source"), f_declaration: field_id(which, "declaration"), f_value: field_id(which, "value"), f_function: field_id(which, "function"), f_arguments: field_id(which, "arguments"), f_left: field_id(which, "left"),
+        f_object: field_id(which, "object"), f_property: field_id(which, "property"), f_module: field_id(which, "module"), f_key: field_id(which, "key"),
+    }
+}
+
+/// One file's tree with its text.
+pub struct Tree<K> { k: K, text: Vec<u8>, nodes: Vec<Node> }
+
+pub fn Tree.said<K>(t: Tree<K>, i: u64) -> str { std.text.from_utf8_lossy(t.text[t.nodes[i].start.to_u64()..t.nodes[i].end.to_u64()]) }
+
+/// What a string literal holds.
+pub fn Tree.quoted<K>(t: Tree<K>, i: u64) -> str {
+    let s = t.said(i)
+    if s.len() < 2 { "" } else { s[1..s.len() - 1].clone() }
+}
+
+pub fn Tree.children<K>(t: Tree<K>, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let c = i + 1
+    while c < t.nodes[i].next.to_u64() {
+        out.push(c)
+        c = t.nodes[c].next.to_u64()
+    }
+    out
+}
+
+pub fn Tree.field<K>(t: Tree<K>, i: u64, field: u32) -> Option<u64> {
+    let c = i + 1
+    while c < t.nodes[i].next.to_u64() {
+        if t.nodes[c].field == field { return .Some(c) }
+        c = t.nodes[c].next.to_u64()
+    }
+    .None
+}
+
+/// The node `i` sits in; the root sits in itself.
+pub fn Tree.parent<K>(t: Tree<K>, i: u64) -> u64 {
+    let p = i
+    while p > 0 {
+        p -= 1
+        if t.nodes[p].next.to_u64() > i { return p }
+    }
+    0
+}
+
+/// Which grammar reads `path`, if one does. The TSX grammar also reads plain JavaScript.
+pub fn grammar_of(path: str) -> Option<u32> {
+    for e in [".ts", ".mts", ".cts"] { if path.ends_with(e) { return .Some(0) } }
+    for e in [".tsx", ".js", ".jsx", ".mjs", ".cjs"] { if path.ends_with(e) { return .Some(1) } }
+    .None
+}
+
+/// The tree of `text`; empty if it cannot be parsed.
+pub fn parsed(which: u32, text: [u8]) -> Vec<Node> needs { TreeSitter } {
+    let blank = Node { kind: 0, field: 0, start: 0, end: 0, line: 0, last_line: 0, next: 0, leaf: 0 }
+    let rows: Vec<Node> = Vec.filled(text.len() / 2 + 64, blank)
+    let n = TreeSitter.parse(which, text, mut rows)
+    if n > rows.len() {
+        rows = Vec.filled(n, blank)
+        n = TreeSitter.parse(which, text, mut rows)
+    }
+    rows.truncate(n)
+    rows
+}
+
+test "a tree is laid out in reading order" {
+    provide { TreeSitter } {
+        let text = "import { a } from './b'\nconst x: number = a(<T,>(y: T) => y)\n"
+        let tree = parsed(0, std.bytes.of_str(text))
+        assert tree[0].next.to_u64() == tree.len()
+        let k = kinds_of(0)
+        assert tree[1].kind == k.import_statement
+        let second = tree[tree[1].next.to_u64()]
+        assert second.line == 2 && second.kind == k.lexical
+    }
+}
+
+test "both grammars know every kind and field asked of them" {
+    provide { TreeSitter } {
+        for which in [0u32, 1] {
+            let k = kinds_of(which)
+            for id in [k.program, k.import, k.import_statement, k.specifier, k.namespace_import, k.import_clause, k.export_statement, k.export_specifier, k.namespace_export, k.string, k.comment, k.identifier, k.type_identifier, k.property, k.shorthand, k.shorthand_pattern, k.call, k.member, k.nested_type, k.nested, k.declarator, k.assignment, k.object_pattern, k.pair_pattern, k.lexical, k.variable, k.ambient, k.expression_statement, k.internal] { assert id != 0 }
+            for id in k.named { assert id != 0 }
+            for id in [k.f_name, k.f_alias, k.f_source, k.f_declaration, k.f_value, k.f_function, k.f_arguments, k.f_left, k.f_object, k.f_property, k.f_module, k.f_key] { assert id != 0 }
+        }
+    }
+}

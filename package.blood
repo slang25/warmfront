@@ -1,0 +1,21 @@
+Package {
+    name: "warmfront"
+    version: "0.1.0"
+    entry: "warmfront.main"
+    ffi: Ffi {
+        symbols: ["warmfront_*"]
+        common: Link {
+            c_sources: [
+                "syntax.c",
+                "vendor/tree-sitter/src/lib.c",
+                "vendor/tree-sitter-typescript/typescript/src/parser.c",
+                "vendor/tree-sitter-typescript/typescript/src/scanner.c",
+                "vendor/tree-sitter-typescript/tsx/src/parser.c",
+                "vendor/tree-sitter-typescript/tsx/src/scanner.c",
+                "vendor/tree-sitter-c-sharp/src/parser.c",
+                "vendor/tree-sitter-c-sharp/src/scanner.c",
+            ]
+            include_dirs: ["vendor/tree-sitter/include", "vendor/tree-sitter/src", "vendor/tree-sitter-typescript/typescript/src"]
+        }
+    }
+}

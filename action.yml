@@ -1,0 +1,27 @@
+name: warmfront
+description: Shows what a pull request touches and how far it reaches, as heat over a map of your codebase.
+branding: { icon: map, color: orange }
+inputs:
+  map:
+    description: Where the repository keeps its map.
+    default: .warmfront/map.json
+  token:
+    description: Needs contents and pull-requests write access.
+    default: ${{ github.token }}
+  pull-request:
+    description: The number of the pull request to draw.
+    default: ${{ github.event.pull_request.number }}
+  binary:
+    description: An warmfront to run instead of downloading the released one.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/action/draw.sh"'
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        WARMFRONT_MAP: ${{ inputs.map }}
+        WARMFRONT_PR: ${{ inputs.pull-request }}
+        WARMFRONT_BINARY: ${{ inputs.binary }}
+        WARMFRONT_HOME: ${{ github.action_repository }}

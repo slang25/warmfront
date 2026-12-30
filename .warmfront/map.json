@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "repo": "warmfront",
+  "layers": [
+    {
+      "id": "use",
+      "name": "In use",
+      "blurb": "what people and CI run"
+    },
+    {
+      "id": "map",
+      "name": "The map",
+      "blurb": "where every file has its place"
+    },
+    {
+      "id": "change",
+      "name": "The change",
+      "blurb": "what moved and who feels it"
+    },
+    {
+      "id": "base",
+      "name": "Foundations",
+      "blurb": "parsers, build and docs"
+    }
+  ],
+  "regions": [
+    {
+      "id": "cli",
+      "name": "Commands",
+      "blurb": "reads options and runs a verb",
+      "layer": "use",
+      "paths": [
+        "main.blood"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "action",
+      "name": "GitHub Action",
+      "blurb": "draws and posts on pull requests",
+      "layer": "use",
+      "paths": [
+        "action/",
+        "action.yml"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "comment",
+      "name": "Comment text",
+      "blurb": "the words beside the drawing",
+      "layer": "use",
+      "paths": [
+        "comment.blood"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "atlas",
+      "name": "Regions",
+      "blurb": "reads, checks and sizes the map",
+      "layer": "map",
+      "paths": [
+        "atlas.blood",
+        ".warmfront/"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "survey",
+      "name": "Agent brief",
+      "blurb": "tells an agent how to draw it",
+      "layer": "map",
+      "paths": [
+        "survey.blood"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "layout",
+      "name": "Layout",
+      "blurb": "places regions and file tiles",
+      "layer": "map",
+      "paths": [
+        "layout.blood"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "diff",
+      "name": "Change reading",
+      "blurb": "asks git what changed",
+      "layer": "change",
+      "paths": [
+        "git.blood"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "reach",
+      "name": "JS & TS reach",
+      "blurb": "follows imports to their users",
+      "layer": "change",
+      "paths": [
+        "reach.blood",
+        "modules.blood"
+      ],
+      "weight": 8
+    },
+    {
+      "id": "csharp",
+      "name": "C# reach",
+      "blurb": "works out what C# names mean",
+      "layer": "change",
+      "paths": [
+        "csharp.blood"
+      ],
+      "weight": 10
+    },
+    {
+      "id": "draw",
+      "name": "Drawing",
+      "blurb": "turns it all into SVG",
+      "layer": "change",
+      "paths": [
+        "draw.blood",
+        "field.blood"
+      ],
+      "weight": 8
+    },
+    {
+      "id": "syntax",
+      "name": "Parsing",
+      "blurb": "tree-sitter and its grammars",
+      "layer": "base",
+      "paths": [
+        "syntax.*",
+        "vendor/"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "ship",
+      "name": "Build & release",
+      "blurb": "builds, tests and ships it",
+      "layer": "base",
+      "paths": [
+        ".github/",
+        "package.blood"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "docs",
+      "name": "Docs",
+      "blurb": "explains it, with examples",
+      "layer": "base",
+      "paths": [
+        "**",
+        "README.md",
+        "docs/"
+      ],
+      "weight": 6
+    }
+  ]
+}

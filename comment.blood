@@ -1,0 +1,81 @@
+/// The words that go with the drawings on a pull request.
+namespace warmfront
+
+/// Finds the comment again on the next push.
+const MARKER: str = "<!-- warmfront -->"
+
+/// The most files listed by name.
+const LISTED: u64 = 40
+
+/// The comment for `s`, its drawings to be found under `images`.
+pub fn comment(s: Scene, images: str) -> str {
+    let o = "$MARKER\n<a href=\"$images/live.svg\">\n<picture>\n"
+    for theme in ["dark", "light"] { o.push("  <source media=\"(prefers-color-scheme: $theme)\" srcset=\"$images/$theme.svg\">\n") }
+    let hot = heat_by_region(s)
+    o.push("  <img alt=\"Heatmap of this change over a map of the codebase\" src=\"$images/light.svg\" width=\"100%\">\n</picture>\n</a>\n\n")
+    o.push("**${plural(s.change.len(), "file")} changed** in ${hot.len()} of ${plural(s.atlas.regions.len(), "region")}")
+    let top = [h for h in hot if h.1 + h.2 > 0]
+    if !top.is_empty() { o.push(", most in ${std.text.join([told(s, h) for h in top.slice(0, std.num.min(3, top.len()))], ", ")}") }
+    o.push("\n")
+
+    let users = [p.clone() for p in s.reach.keys()]
+    users.sort()
+    if !users.is_empty() {
+        let use_ = if users.len() == 1 { "uses" } else { "use" }
+        o.push("\n<details><summary><b>${plural(users.len(), "unchanged file")}</b> $use_ the changed code</summary>\n\n")
+        for i in 0..std.num.min(users.len(), LISTED) {
+            let u = s.reach.lookup(users[i]) ?? continue
+            let page = page_of(s.links, users[i], false)
+            let path = code(users[i])
+            o.push("- ${if page.is_empty() { path } else { "[$path]($page#L${u.line})" }}: ${std.text.join([code(n) for n in u.names.slice(0, std.num.min(4, u.names.len()))], ", ")}${if u.names.len() > 4 { " and ${u.names.len() - 4} more" } else { "" }}\n")
+        }
+        if users.len() > LISTED { o.push("- and ${users.len() - LISTED} more\n") }
+        o.push("\n</details>\n")
+    }
+    o.push("\n<sub>Orange is what this pull request changes. Green is unchanged code that uses it. Click the map to open it full size, then a dot to open its file.</sub>\n")
+    o
+}
+
+/// The regions a change touches with their lines added and deleted, most changed first.
+priv fn heat_by_region(s: Scene) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    for r in 0..s.boxes.len() {
+        let here = [k for k in 0..s.change.len() if s.home[s.at[k]] == r]
+        if here.is_empty() { continue }
+        let plus: u64 = 0
+        let minus: u64 = 0
+        for k in here { plus += s.change[k].added; minus += s.change[k].deleted }
+        out.push((r, plus, minus))
+    }
+    out.sort_by_key { h => std.u64.MAX - h.1 - h.2 }
+    out
+}
+
+priv fn told(s: Scene, h: (u64, u64, u64)) -> str { "${plain(s.atlas.regions[h.0].name)} (+${h.1} −${h.2})" }
+
+/// `text` as code, which neither formats nor mentions anyone.
+priv fn code(text: str) -> str {
+    let line = text.replace("\n", " ")
+    // C# names files like Builder`1.cs
+    if line.contains("`") { "`` ${line.replace("``", "`")} ``" } else { "`$line`" }
+}
+
+/// `text` with nothing in it that Markdown would act on.
+priv fn plain(text: str) -> str {
+    let out = text.replace("\\", "\\\\").replace("&", "&amp;").replace("<", "&lt;").replace("\n", " ")
+    for c in ["`", "*", "_", "[", "]", "~", "|", "#"] { out = out.replace(c, "\\$c") }
+    out.replace("@", "@<!-- -->")
+}
+
+test "a comment points at its drawings and says who uses the change" {
+    let files = [File { path: "docs/a.md", lines: 30 }, File { path: "src/auth/x.ts", lines: 90 }, File { path: "src/page.ts", lines: 400 }].to_vec()
+    let reach: Map<str, Uses> = Map.new()
+    reach.insert("src/page.ts", Uses { names: ["a", "b", "c", "d", "e"], line: 7, count: 5 })
+    let s = scene_of(weighed(sample(), files), "Fix", move files, [Change { path: "docs/a.md", added: 40, deleted: 2, status: .Modified }].to_vec(), move reach, Links { site: "https://github.com/o/r", head: "abc", base: "def" })
+    let c = comment(s, "https://x/y")
+    assert c.starts_with("$MARKER\n<a href=\"https://x/y/live.svg\">\n<picture>\n")
+    assert c.contains("**1 file changed** in 1 of ") && c.contains("(+40 −2)")
+    assert c.contains("- [`src/page.ts`](https://github.com/o/r/blob/abc/src/page.ts#L7): `a`, `b`, `c`, `d` and 1 more\n")
+    assert code("Builder`1.cs") == "`` Builder`1.cs ``"
+    assert plain("a_b @me <i>") == "a\\_b @<!-- -->me &lt;i>"
+}

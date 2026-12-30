@@ -1,0 +1,157 @@
+/// Draws a pull request as heat over a map of its codebase that an agent drew once.
+namespace warmfront
+
+const USAGE: str = """
+warmfront draws a change as heat over a fixed map of the codebase.
+
+  warmfront survey                     print the brief an agent draws the map from
+  warmfront check                      say what is wrong with the map, if anything
+  warmfront seal                       set each region's size and tidy the file
+  warmfront render --base REV          draw what HEAD changes since REV
+  warmfront reach --base REV           list what HEAD touches since REV and the files that use it
+
+  --repo DIR     the repository (default: .)
+  --map FILE     the map (default: .warmfront/map.json in the repository)
+  --head REV     the change to draw (default: HEAD)
+  --site URL     where live.svg's links go (default: origin's page, if that is on github.com)
+  --title TEXT   the drawing's title (default: the repository's name)
+  --out DIR      where the drawings go (default: .): light.svg and dark.svg to embed,
+                 live.svg to open by itself, with a note on each file under the pointer,
+                 and comment.md, the words to post with them
+  --images URL   where comment.md finds the drawings (default: beside it)
+
+"""
+
+pub struct BadUsage { message: str }
+pub struct BadMap { message: str }
+
+priv struct Options { verb: str, repo: str = ".", map: str = "", base: str = "", head: str = "HEAD", title: str = "", site: str = "", out: str = ".", images: str = "." }
+
+priv fn options(args: Vec<str>) -> Options fails { BadUsage } {
+    if args.is_empty() { fail BadUsage { message: "say what to do" } }
+    let o = Options { verb: args[0].clone() }
+    let i: u64 = 1
+    while i < args.len() {
+        if i + 1 >= args.len() { fail BadUsage { message: "${args[i]} needs a value" } }
+        let v = args[i + 1].clone()
+        match args[i] {
+            "--repo" => { o.repo = v }
+            "--map" => { o.map = v }
+            "--base" => { o.base = v }
+            "--head" => { o.head = v }
+            "--title" => { o.title = v }
+            "--site" => { o.site = v }
+            "--out" => { o.out = v }
+            "--images" => { o.images = v }
+            _ => fail BadUsage { message: "unknown option ${args[i]}" }
+        }
+        i += 2
+    }
+    if o.map.is_empty() { o.map = std.path.join(o.repo, ".warmfront/map.json") }
+    o
+}
+
+priv fn load(path: str) -> Atlas needs { std.sys.Fs } fails { BadMap } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail BadMap { message: "no map at $path; run `warmfront survey` and have an agent draw one" } }
+    std.json.decode<Atlas>(text) catch { _ => fail BadMap { message: "$path is not a map: it must be JSON with version, repo, layers and regions" } }
+}
+
+/// The commit a revision names, so a rev starting with "-" is never read as an option.
+priv fn commit(repo: str, rev: str) -> str needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    git_line(repo, ["rev-parse", "--verify", "--end-of-options", "$rev^{commit}"])?
+}
+
+/// Where `head` left `base`; `base` itself when no shared history is there, as in a shallow clone.
+priv fn common(repo: str, base: str, head: str) -> str needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    let from = commit(repo, base)?
+    (try git_line(repo, ["merge-base", from.clone(), head.clone()])).ok() ?? from
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, TreeSitter } fails { std.sys.IoError, GitFailed, BadUsage, BadMap, std.json.Bad } {
+    if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+        std.sys.Stdio.write_out(USAGE)?
+        return 0
+    }
+    let o = options(args)?
+    let head = commit(o.repo, o.head)?
+    match o.verb {
+        "survey" => {
+            let top = git_line(o.repo, ["rev-parse", "--show-toplevel"])?
+            std.sys.Stdio.write_out(brief(base_name(top), units_of(files_at(o.repo, head)?, 220), o.map))?
+            0
+        }
+        "check" => {
+            let atlas = load(o.map)?
+            let files = files_at(o.repo, head)?
+            if atlas.regions.is_empty() { fail BadMap { message: "${o.map} has no regions" } }
+            let found = problems(atlas, files)
+            std.sys.Stdio.write_out("${table(atlas, files)}\n")?
+            for p in found { std.sys.Stdio.write_out("- $p\n")? }
+            if found.is_empty() { std.sys.Stdio.write_out("the map is good: ${plural(atlas.regions.len(), "region")} in ${plural(atlas.layers.len(), "layer")}\n")? }
+            if found.is_empty() { 0 } else { 1 }
+        }
+        "seal" => {
+            let files = files_at(o.repo, head)?
+            let atlas = load(o.map)?
+            if atlas.regions.is_empty() { fail BadMap { message: "${o.map} has no regions" } }
+            let sealed = weighed(atlas, files)
+            std.sys.write_text(o.map, "${std.json.format_pretty(std.json.encode(sealed))?}\n")?
+            std.sys.Stdio.write_out("${table(sealed, files)}\nsealed ${o.map}\n")?
+            0
+        }
+        "reach" => {
+            if o.base.is_empty() { fail BadUsage { message: "reach needs --base REV" } }
+            let base = common(o.repo, o.base, head)?
+            let reach = reached(o.repo, base, head, changes(o.repo, base, head)?)?
+            for t in reach.touched { std.sys.Stdio.write_out("touched $t\n")? }
+            let paths = [p.clone() for p in reach.uses.keys()]
+            paths.sort()
+            for p in paths { if reach.uses.lookup(p) is .Some(u) { std.sys.Stdio.write_out("used $p:${u.line} ${std.text.join(u.names, ", ")}\n")? } }
+            0
+        }
+        "render" => {
+            if o.base.is_empty() { fail BadUsage { message: "render needs --base REV" } }
+            let atlas = load(o.map)?
+            if atlas.regions.is_empty() { fail BadMap { message: "${o.map} has no regions" } }
+            let files = files_at(o.repo, head)?
+            // a map nobody sealed still draws, sized by the code of the day
+            if atlas.regions.any({ r => r.weight == 0 }) { atlas = weighed(atlas, files) }
+            let base = common(o.repo, o.base, head)?
+            let change = changes(o.repo, base, head)?
+            let reach = reached(o.repo, base, head, change)?
+            let title = if o.title.is_empty() { atlas.repo.clone() } else { o.title.clone() }
+            let site = if o.site.is_empty() { site_of((try git_line(o.repo, ["remote", "get-url", "origin"])).ok() ?? "") } else { o.site.clone() }
+            let s = scene_of(move atlas, title, move files, move change, reach.uses.clone(), Links { site, head: head.clone(), base: base.clone() })
+            std.sys.Fs.make_dir_all(o.out)?
+            std.sys.write_text(std.path.join(o.out, "light.svg"), svg(s, Theme.light()))?
+            std.sys.write_text(std.path.join(o.out, "dark.svg"), svg(s, Theme.dark()))?
+            std.sys.write_text(std.path.join(o.out, "live.svg"), svg(s, Theme.live()))?
+            std.sys.write_text(std.path.join(o.out, "comment.md"), comment(s, o.images))?
+            std.sys.Stdio.write_out("drew ${plural(s.change.len(), "changed file")} and ${plural(s.reach.len(), "unchanged file")} that ${if s.reach.len() == 1 { "uses" } else { "use" }} them in ${o.out}\n")?
+            if reach.unread > 0 { std.sys.Stdio.eprintln("warmfront: the green covers JavaScript, TypeScript and C#; ${plural(reach.unread, "changed file")} in other languages ${if reach.unread == 1 { "was" } else { "were" }} not followed") }
+            0
+        }
+        _ => fail BadUsage { message: "unknown command ${o.verb}" }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let said = ""
+    let code = try { provide { TreeSitter } { run(std.os.args())? } } catch {
+        BadUsage { message } => { said = "$message\n\n$USAGE"; 2 }
+        BadMap { message } => { said = message; 1 }
+        GitFailed { command, message } => { said = "git $command failed: $message"; 1 }
+        std.sys.IoError { path, .. } => { said = "cannot read or write $path"; 1 }
+        std.json.Bad { .. } => { said = "cannot write the map"; 1 }
+    }
+    if !said.is_empty() { std.sys.Stdio.eprintln("warmfront: $said") }
+    code
+}
+
+test "options read pairs and refuse strays" {
+    let o = options(["render", "--base", "main", "--repo", "/r"].to_vec())?
+    assert o.base == "main"
+    assert o.map == "/r/.warmfront/map.json"
+    assert (try options(["render", "--base"].to_vec())).is_err()
+    assert (try options(["render", "--what", "x"].to_vec())).is_err()
+}

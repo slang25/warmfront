@@ -1,0 +1,159 @@
+namespace warmfront
+
+/// A source of heat: `strength` 0 to 1 at its centre, falling off over `spread` pixels.
+@derive(Copy)
+pub struct Source { pub x: f64, pub y: f64, pub strength: f64, pub spread: f64 }
+
+/// Heat sampled on a grid over `box`, zero along its edge so every contour closes.
+pub struct Field { pub box: Rect, pub cols: u64, pub rows: u64, pub at: Vec<f64> }
+
+const STEP: f64 = 3.0
+
+/// The heat of `sources` over `box`. Nearby sources merge and never exceed 1.
+pub fn field_of(box: Rect, sources: Vec<Source>) -> Field {
+    let cols = std.f64.max(3.0, std.f64.round(box.w / STEP)).to_u64() + 1
+    let rows = std.f64.max(3.0, std.f64.round(box.h / STEP)).to_u64() + 1
+    let at: Vec<f64> = Vec.with_capacity(cols * rows)
+    for j in 0..rows {
+        let y = box.y + box.h * j.to_f64() / (rows - 1).to_f64()
+        for i in 0..cols {
+            let x = box.x + box.w * i.to_f64() / (cols - 1).to_f64()
+            let cold: f64 = 1.0
+            for s in sources {
+                let d = ((x - s.x) * (x - s.x) + (y - s.y) * (y - s.y)) / (2.0 * s.spread * s.spread)
+                if d < 12.0 { cold = cold * (1.0 - s.strength * std.f64.exp(0.0 - d)) }
+            }
+            let edge = std.f64.min(std.f64.min(x - box.x, box.x + box.w - x), std.f64.min(y - box.y, box.y + box.h - y))
+            let t = std.f64.clamp(edge / 9.0, 0.0, 1.0)
+            at.push((1.0 - cold) * t * t * (3.0 - 2.0 * t))
+        }
+    }
+    Field { box, cols, rows, at }
+}
+
+@derive(Copy)
+priv struct Point { x: f64, y: f64 }
+
+/// The point where the contour crosses grid edge `e`: even edges run right from a node, odd ones down.
+priv fn crossing(f: Field, e: u64, level: f64) -> Point {
+    let node = e / 2
+    let i = node % f.cols
+    let j = node / f.cols
+    let other = if e % 2 == 0 { node + 1 } else { node + f.cols }
+    let a = f.at[node]
+    let b = f.at[other]
+    let t = if std.f64.abs(b - a) < 0.0000001 { 0.5 } else { std.f64.clamp((level - a) / (b - a), 0.0, 1.0) }
+    let dx = f.box.w / (f.cols - 1).to_f64()
+    let dy = f.box.h / (f.rows - 1).to_f64()
+    let x = f.box.x + i.to_f64() * dx
+    let y = f.box.y + j.to_f64() * dy
+    if e % 2 == 0 { Point { x: x + t * dx, y } } else { Point { x, y: y + t * dy } }
+}
+
+const NONE: u64 = 0xFFFF_FFFF
+
+/// The closed curves where `f` crosses `level`, as SVG path data; "" when it never does.
+/// Marching squares: each grid cell links the edge the curve enters by to the one it leaves by,
+/// heat always on the same side, so following the links walks each loop once.
+pub fn contour(f: Field, level: f64) -> str {
+    let next: Vec<u64> = Vec.filled(f.cols * f.rows * 2, NONE)
+    let starts: Vec<u64> = []
+    for j in 0..f.rows - 1 {
+        for i in 0..f.cols - 1 {
+            let n = j * f.cols + i
+            let tl = f.at[n] > level
+            let tr = f.at[n + 1] > level
+            let br = f.at[n + f.cols + 1] > level
+            let bl = f.at[n + f.cols] > level
+            let top = n * 2
+            let left = n * 2 + 1
+            let right = (n + 1) * 2 + 1
+            let bottom = (n + f.cols) * 2
+            let hot = (f.at[n] + f.at[n + 1] + f.at[n + f.cols] + f.at[n + f.cols + 1]) / 4.0 > level
+            // walking clockwise round the cell, the curve leaves where heat ends and enters where it begins
+            let outs: [u64; 2] = [NONE, NONE]
+            let ins: [u64; 2] = [NONE, NONE]
+            let no: u64 = 0
+            let ni: u64 = 0
+            if tl && !tr { outs[no] = top; no += 1 }
+            if !tl && tr { ins[ni] = top; ni += 1 }
+            if tr && !br { outs[no] = right; no += 1 }
+            if !tr && br { ins[ni] = right; ni += 1 }
+            if br && !bl { outs[no] = bottom; no += 1 }
+            if !br && bl { ins[ni] = bottom; ni += 1 }
+            if bl && !tl { outs[no] = left; no += 1 }
+            if !bl && tl { ins[ni] = left; ni += 1 }
+            if no == 0 { continue }
+            if no == 1 {
+                next[outs[0]] = ins[0]
+                starts.push(outs[0])
+                continue
+            }
+            // a saddle: join the hot corners when the middle is hot, else keep them apart
+            let pairs: [u64; 4] = if tl {
+                if hot { [top, right, bottom, left] } else { [top, left, bottom, right] }
+            } else {
+                if hot { [right, bottom, left, top] } else { [right, top, left, bottom] }
+            }
+            next[pairs[0]] = pairs[1]
+            next[pairs[2]] = pairs[3]
+            starts.push(pairs[0])
+            starts.push(pairs[2])
+        }
+    }
+    let d = ""
+    for s in starts {
+        if next[s] == NONE { continue }
+        let loop_points: Vec<Point> = []
+        let e = s
+        while next[e] != NONE {
+            loop_points.push(crossing(f, e, level))
+            let to = next[e]
+            next[e] = NONE
+            e = to
+        }
+        if loop_points.len() >= 6 { push_smooth(mut d, loop_points) }
+    }
+    d
+}
+
+/// Draws `ps` as one closed curve through the midpoints of its sides, every other point dropped.
+priv fn push_smooth(mut d: str, ps: Vec<Point>) {
+    let kept: Vec<Point> = []
+    for i in 0..ps.len() { if i % 2 == 0 { kept.push(ps[i]) } }
+    let n = kept.len()
+    let first = middle(kept[n - 1], kept[0])
+    d.push("M")
+    push_xy(mut d, first)
+    for i in 0..n {
+        d.push("Q")
+        push_xy(mut d, kept[i])
+        d.push(" ")
+        push_xy(mut d, middle(kept[i], kept[(i + 1) % n]))
+    }
+    d.push("Z")
+}
+
+priv fn middle(a: Point, b: Point) -> Point { Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 } }
+
+priv fn push_xy(mut d: str, p: Point) {
+    std.text.push_f64_trimmed(mut d, p.x, 1)
+    d.push(" ")
+    std.text.push_f64_trimmed(mut d, p.y, 1)
+}
+
+test "one source draws one loop, two far ones draw two" {
+    let box = Rect { x: 0.0, y: 0.0, w: 300.0, h: 120.0 }
+    let a = Source { x: 60.0, y: 60.0, strength: 0.9, spread: 14.0 }
+    let b = Source { x: 230.0, y: 60.0, strength: 0.9, spread: 14.0 }
+    assert std.text.count(contour(field_of(box, [a].to_vec()), 0.4), "M") == 1
+    assert std.text.count(contour(field_of(box, [a, b].to_vec()), 0.4), "M") == 2
+    assert contour(field_of(box, [a].to_vec()), 0.95).is_empty()
+}
+
+test "heat at the very edge still closes" {
+    let box = Rect { x: 0.0, y: 0.0, w: 90.0, h: 60.0 }
+    let d = contour(field_of(box, [Source { x: 0.0, y: 0.0, strength: 1.0, spread: 20.0 }].to_vec()), 0.3)
+    assert std.text.count(d, "M") == 1
+    assert std.text.count(d, "Z") == 1
+}

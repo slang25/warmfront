@@ -1,0 +1,489 @@
+namespace warmfront
+
+/// The colours of one theme. `heat` runs from the faintest contour to the hottest.
+pub struct Theme {
+    pub page: str, pub cell: str, pub cell_hot: str, pub line: str, pub tile: str,
+    pub ink: str, pub soft: str, pub faint: str,
+    pub heat: Vec<str>, pub contour: str,
+    /// the same for the files that use the change, and the dot on each
+    pub rain: Vec<str>, pub rain_mark: str,
+    pub link: str,
+    /// lines added and deleted
+    pub plus: str, pub minus: str, pub mark: str, pub mark_line: str,
+    /// a drawing to open by itself: it fills the window and names files under the pointer
+    pub live: bool,
+}
+
+pub fn Theme.light() -> Theme {
+    Theme {
+        page: "#ffffff", cell: "#f6f8fa", cell_hot: "#ffffff", line: "#d8dee4", tile: "#e9edf1",
+        ink: "#1f2328", soft: "#59636e", faint: "#8b949e",
+        heat: ["#fde0cb", "#f9b98c", "#f47230", "#c8480f", "#8a2a08"].to_vec(), contour: "#8a2a08",
+        rain: ["#dff0e2", "#a9d8b4", "#5fae75"].to_vec(), rain_mark: "#1a7f45", link: "#0969da", plus: "#1a7f37", minus: "#d1242f", mark: "#ffffff", mark_line: "#1f2328", live: false,
+    }
+}
+
+pub fn Theme.dark() -> Theme {
+    Theme {
+        page: "#0d1117", cell: "#12171e", cell_hot: "#161b22", line: "#2a313a", tile: "#1f262e",
+        ink: "#f0f6fc", soft: "#9198a1", faint: "#656c76",
+        heat: ["#3b2216", "#7a3413", "#b34a14", "#e76624", "#ffb488"].to_vec(), contour: "#ffb488",
+        rain: ["#16291f", "#245a3d", "#3f9d6b"].to_vec(), rain_mark: "#7fe0a5", link: "#4493f8", plus: "#3fb950", minus: "#f85149", mark: "#0d1117", mark_line: "#f0f6fc", live: false,
+    }
+}
+
+/// Both themes at once: each colour is a variable that `live_style` sets to suit the reader.
+pub fn Theme.live() -> Theme {
+    Theme {
+        page: "var(--page)", cell: "var(--cell)", cell_hot: "var(--cell-hot)", line: "var(--line)", tile: "var(--tile)",
+        ink: "var(--ink)", soft: "var(--soft)", faint: "var(--faint)",
+        heat: ["var(--h0)", "var(--h1)", "var(--h2)", "var(--h3)", "var(--h4)"].to_vec(), contour: "var(--contour)",
+        rain: ["var(--r0)", "var(--r1)", "var(--r2)"].to_vec(), rain_mark: "var(--rain-mark)", link: "var(--link)", plus: "var(--plus)", minus: "var(--minus)", mark: "var(--mark)", mark_line: "var(--mark-line)", live: true,
+    }
+}
+
+priv fn variables(t: Theme) -> str {
+    let o = "--page:${t.page};--cell:${t.cell};--cell-hot:${t.cell_hot};--line:${t.line};--tile:${t.tile};--ink:${t.ink};--soft:${t.soft};--faint:${t.faint};--contour:${t.contour};--rain-mark:${t.rain_mark};--link:${t.link};--plus:${t.plus};--minus:${t.minus};--mark:${t.mark};--mark-line:${t.mark_line}"
+    for l in 0..5 { o.push(";--h$l:${t.heat[l]}") }
+    for l in 0..3 { o.push(";--r$l:${t.rain[l]}") }
+    o
+}
+
+/// GitHub serves raw files with scripts off and inline styles on, so the hover is all CSS.
+priv fn live_style() -> str {
+    let hover = ".t{visibility:hidden}.f:hover .t{visibility:visible}a.f:hover text:first-of-type{text-decoration:underline}svg:has(.f:hover) .f:not(:hover){pointer-events:none}.f>:first-child{fill:transparent;stroke:none}.f:hover>:first-child{stroke:var(--ink);stroke-width:1.5}"
+    "<style>:root{${variables(Theme.light())};background:var(--page)}@media(prefers-color-scheme:dark){:root{${variables(Theme.dark())}}}$hover</style>\n"
+}
+
+/// Where files can be read: a repository's page on GitHub and the two commits compared. An empty
+/// `site` means nowhere, and then nothing links.
+pub struct Links { pub site: str = "", pub head: str = "", pub base: str = "" }
+
+/// The page of `path`; a deleted file still has one at the base.
+pub fn page_of(l: Links, path: str, deleted: bool) -> str {
+    if l.site.is_empty() { return "" }
+    let url = "${l.site}/blob/${if deleted { l.base } else { l.head }}/"
+    std.enc.push_percent(mut url, path, .Path)
+    url
+}
+
+/// The GitHub page of a git remote, without any sign-in the remote carries; "" for other hosts.
+pub fn site_of(remote: str) -> str {
+    let .Some(at) = (try remote.find("github.com")).ok() else { return "" }
+    let before: str = remote[0..at].clone()
+    if !(before == "git@" || before.ends_with("://") || before.contains("://") && before.ends_with("@")) { return "" }
+    let rest: str = remote[at + 10..remote.len()].clone()
+    if rest.len() < 4 || rest.byte(0) != '/' && rest.byte(0) != ':' { return "" }
+    let name: str = rest[1..rest.len()].clone()
+    if name.ends_with("/") { name = name[0..name.len() - 1].clone() }
+    if name.ends_with(".git") { name = name[0..name.len() - 4].clone() }
+    if std.text.count(name, "/") != 1 { return "" }
+    "https://github.com/$name"
+}
+
+/// A change laid over the map: everything `svg` needs, for either theme.
+pub struct Scene {
+    pub atlas: Atlas,
+    pub title: str,
+    pub files: Vec<File>,
+    pub home: Vec<u64>,
+    pub boxes: Vec<Rect>,
+    pub tiles: Vec<Rect>,
+    pub change: Vec<Change>,
+    /// where each change sits in `files`
+    pub at: Vec<u64>,
+    /// the unchanged files that use what the change touched
+    pub reach: Map<str, Uses>,
+    pub links: Links,
+}
+
+const WIDTH: f64 = 920.0
+const HEIGHT: f64 = 640.0
+const PAD: f64 = 14.0
+const HEAD: f64 = 40.0
+const FOOT: f64 = 34.0
+const LABEL: f64 = 27.0
+
+/// Puts `change` on the map. `files` is every text file at the head; files the change deletes
+/// or that git calls binary are added so they have a place too.
+pub fn scene_of(move atlas: Atlas, title: str, move files: Vec<File>, move change: Vec<Change>, move reach: Map<str, Uses>, move links: Links) -> Scene {
+    let known: Set<str> = Set.new()
+    for f in files { let _ = known.insert(f.path.clone()) }
+    for c in change { if !known.contains(c.path) { files.push(File { path: c.path.clone(), lines: c.deleted }) } }
+    files.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    let home = homes(atlas, files)
+    let boxes = region_boxes(atlas, Rect { x: PAD, y: HEAD, w: WIDTH - 2.0 * PAD, h: HEIGHT - HEAD - FOOT })
+    let tiles: Vec<Rect> = Vec.filled(files.len(), Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+    for r in 0..boxes.len() {
+        let members = [i for i in 0..files.len() if home[i] == r]
+        tile(files, members, boxes[r].inset(LABEL, 7.0), mut tiles)
+    }
+    let place: Map<str, u64> = Map.new()
+    for i in 0..files.len() { place.insert(files[i].path.clone(), i) }
+    let at = [place.get(c.path) ?? 0 for c in change]
+    Scene { atlas: move atlas, title: title.clone(), files: move files, home: move home, boxes: move boxes, tiles: move tiles, change: move change, at: move at, reach: move reach, links: move links }
+}
+
+/// How hot a change of `n` lines is, 0 to 1, on a log scale that is full at 800.
+pub fn heat_of(n: u64) -> f64 {
+    std.f64.clamp(std.f64.log2(1.0 + n.to_f64()) / std.f64.log2(801.0), 0.0, 1.0)
+}
+
+/// About how wide `s` prints at `size` in a system sans.
+priv fn text_width(s: str, size: f64) -> f64 {
+    let w: f64 = 0.0
+    for c in s.chars() {
+        w += if c == 'i' || c == 'l' || c == 'j' || c == '.' || c == ',' || c == '\'' || c == '|' || c == ' ' || c == 't' || c == 'f' || c == 'r' || c == '-' { 0.33 }
+            else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' { 0.86 }
+            else if c >= 'A' && c <= 'Z' { 0.67 }
+            else { 0.56 }
+    }
+    w * size
+}
+
+/// `s` cut with an ellipsis to fit `width`.
+priv fn fitted(s: str, size: f64, width: f64) -> str {
+    if text_width(s, size) <= width { return s.clone() }
+    let out = ""
+    let used = text_width("…", size)
+    for c in s.chars() {
+        let one = std.text.from_scalar(c)
+        used += text_width(one, size)
+        if used > width { break }
+        out.push(one)
+    }
+    "${out.trim()}…"
+}
+
+priv fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+priv fn n1(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, x, 1)
+    s
+}
+
+priv fn base_name(path: str) -> str {
+    let .Some(at) = (try std.text.rfind(path, "/")).ok() else { return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+/// The file's name, with its folder where the name alone says nothing ("slack/index.js").
+priv fn shown_name(path: str) -> str {
+    let name = base_name(path)
+    if !["index.", "main.", "mod.", "lib.", "page.", "route.", "__init__.", "README.", "package."].any({ g => name.starts_with(g) }) { return name }
+    let dir = base_name(std.path.parent(path) ?? "")
+    if dir.is_empty() { name } else { "$dir/$name" }
+}
+
+/// Several tiles as one path, each with a hair of space round it.
+priv fn push_tile(mut d: str, r: Rect) {
+    let g = if r.w > 5.0 && r.h > 5.0 { 0.75 } else { 0.35 }
+    d.push("M${n1(r.x + g)} ${n1(r.y + g)}h${n1(std.f64.max(0.4, r.w - 2.0 * g))}v${n1(std.f64.max(0.4, r.h - 2.0 * g))}h-${n1(std.f64.max(0.4, r.w - 2.0 * g))}z")
+}
+
+priv fn meets(a: Rect, b: Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+const RAIN: [f64; 3] = [0.1, 0.27, 0.5]
+const LEVELS: [f64; 5] = [0.08, 0.24, 0.42, 0.6, 0.77]
+
+pub fn svg(s: Scene, t: Theme) -> str {
+    let o = ""
+    let added: u64 = 0
+    let deleted: u64 = 0
+    for c in s.change { added += c.added; deleted += c.deleted }
+    let hit: Vec<u64> = Vec.filled(s.boxes.len(), 0)
+    let plus: Vec<u64> = Vec.filled(s.boxes.len(), 0)
+    let minus: Vec<u64> = Vec.filled(s.boxes.len(), 0)
+    for k in 0..s.change.len() {
+        let r = s.home[s.at[k]]
+        hit[r] += 1
+        plus[r] += s.change[k].added
+        minus[r] += s.change[k].deleted
+    }
+    let where_ = std.text.join([s.atlas.regions[r].name.clone() for r in 0..hit.len() if hit[r] > 0], ", ")
+
+    let size = if t.live { "width=\"100%\" height=\"100%\"" } else { "width=\"${n1(WIDTH)}\" height=\"${n1(HEIGHT)}\"" }
+    o.push("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${n1(WIDTH)} ${n1(HEIGHT)}\" $size role=\"img\" aria-labelledby=\"t d\" font-family=\"-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif\">\n")
+    o.push("<title id=\"t\">${escaped(s.title)}</title><desc id=\"d\">${plural(s.change.len(), "file")} changed, $added lines added and $deleted deleted, in: ${escaped(where_)}. ${plural(s.reach.len(), "unchanged file")} ${if s.reach.len() == 1 { "uses" } else { "use" }} the changed code.</desc>\n")
+    if t.live { o.push(live_style()) }
+    o.push("<rect x=\"0.5\" y=\"0.5\" width=\"${n1(WIDTH - 1.0)}\" height=\"${n1(HEIGHT - 1.0)}\" rx=\"10\" fill=\"${t.page}\" stroke=\"${t.line}\"/>\n")
+    let right = "${plural(s.change.len(), "file")} · +$added −$deleted"
+    o.push("<text x=\"${n1(PAD + 2.0)}\" y=\"26\" font-size=\"15\" font-weight=\"600\" fill=\"${t.ink}\">${escaped(fitted(s.title, 16.0, WIDTH - 2.0 * PAD - text_width(right, 13.0) - 30.0))}</text>")
+    o.push("<text x=\"${n1(WIDTH - PAD - 2.0)}\" y=\"26\" font-size=\"13\" text-anchor=\"end\" fill=\"${t.soft}\">${tallied(t, right)}</text>\n")
+
+    // the map: regions, and under them every file as a faint tile
+    for r in 0..s.boxes.len() {
+        let b = s.boxes[r]
+        o.push("<rect x=\"${n1(b.x)}\" y=\"${n1(b.y)}\" width=\"${n1(b.w)}\" height=\"${n1(b.h)}\" rx=\"6\" fill=\"${if hit[r] > 0 { t.cell_hot } else { t.cell }}\" stroke=\"${t.line}\"/>")
+    }
+    let ground = ""
+    let hover = ""
+    let users: Vec<u64> = []
+    for i in 0..s.files.len() {
+        push_tile(mut ground, s.tiles[i])
+        if s.reach.contains(s.files[i].path) { users.push(i) }
+    }
+    o.push("\n<path d=\"$ground\" fill=\"${t.tile}\"/>\n")
+
+    // the files that use the change, under the heat so it never outranks the change itself
+    for r in 0..s.boxes.len() {
+        let body = s.boxes[r].inset(LABEL - 4.0, 2.0)
+        let sources: Vec<Source> = []
+        for i in users {
+            if s.home[i] != r { continue }
+            let (x, y) = middle_of(s, i)
+            let h = std.f64.min(1.0, std.f64.log2(1.0 + (s.reach.lookup(s.files[i].path) ?? continue).count.to_f64()) / 5.0)
+            sources.push(Source { x, y, strength: 0.35 + 0.45 * h, spread: std.f64.min(8.0 + 5.0 * h, std.f64.min(body.h, body.w) / 4.5) })
+        }
+        if sources.is_empty() { continue }
+        let f = field_of(body, sources)
+        for l in 0..3 {
+            let d = contour(f, RAIN[l])
+            if d.is_empty() { break }
+            o.push("<path d=\"$d\" fill=\"${t.rain[l]}\" fill-rule=\"evenodd\" stroke=\"${t.rain_mark}\" stroke-width=\".6\" stroke-opacity=\".3\"/>")
+        }
+    }
+    o.push("\n")
+
+    // the heat, region by region so it never spills over a border
+    for r in 0..s.boxes.len() {
+        if hit[r] == 0 { continue }
+        let body = s.boxes[r].inset(LABEL - 4.0, 2.0)
+        let sources: Vec<Source> = []
+        for k in 0..s.change.len() {
+            if s.home[s.at[k]] != r { continue }
+            let h = if is_generated(s.change[k].path) { 0.0 } else { heat_of(s.change[k].lines()) }
+            let spot = s.tiles[s.at[k]]
+            sources.push(Source { x: spot.cx(), y: spot.cy(), strength: 0.2 + 0.72 * h, spread: std.f64.min(5.0 + 15.0 * h, std.f64.min(body.h, body.w) / 4.5) })
+        }
+        let f = field_of(body, sources)
+        for l in 0..5 {
+            let d = contour(f, LEVELS[l])
+            if d.is_empty() { break }
+            o.push("<path d=\"$d\" fill=\"${t.heat[l]}\" fill-rule=\"evenodd\"${if l == 0 { " fill-opacity=\".75\"" } else { "" }} stroke=\"${t.contour}\" stroke-width=\".6\" stroke-opacity=\"${if l == 0 { ".25" } else { ".4" }}\"/>")
+        }
+    }
+    o.push("\n")
+
+    let taken: Vec<Rect> = []
+    for r in 0..s.boxes.len() {
+        let b = s.boxes[r]
+        let count = "+${plus[r]} −${minus[r]}"
+        let cw = if hit[r] > 0 { text_width(count, 11.0) + 8.0 } else { 0.0 }
+        let name = fitted(s.atlas.regions[r].name, 12.5, b.w - 18.0 - cw)
+        o.push("<text x=\"${n1(b.x + 8.0)}\" y=\"${n1(b.y + 18.0)}\" font-size=\"12\" ${if hit[r] > 0 { "font-weight=\"600\" fill=\"${t.ink}\"" } else { "fill=\"${t.soft}\"" }}>${escaped(name)}</text>")
+        if hit[r] > 0 { o.push("<text x=\"${n1(b.x + b.w - 8.0)}\" y=\"${n1(b.y + 18.0)}\" font-size=\"11\" text-anchor=\"end\" fill=\"${t.soft}\">${tallied(t, count)}</text>") }
+    }
+    o.push("\n")
+
+    let points = [spot_of(s, k) for k in 0..s.change.len()]
+    for i in users { points.push(middle_of(s, i)) }
+    for j in 0..users.len() {
+        let path = s.files[users[j]].path.clone()
+        let uses = s.reach.lookup(path) ?? continue
+        let (x, y) = points[s.change.len() + j]
+        let names = std.text.join(uses.names, ", ")
+        let said = "unchanged, uses $names ${if uses.count == 1 { "on" } else { "from" }} line ${uses.line}"
+        o.push("<circle cx=\"${n1(x)}\" cy=\"${n1(y)}\" r=\"2\" fill=\"${t.rain_mark}\" stroke=\"${t.page}\" stroke-width=\".8\">${if t.live { "" } else { "<title>${escaped(path)} ${escaped(said)}</title>" }}</circle>")
+        if t.live {
+            let page = page_of(s.links, path, false)
+            push_hover(mut hover, t, x, y, reach_of(points, s.change.len() + j), path, said, if page.is_empty() { page } else { "$page#L${uses.line}" })
+        }
+        taken.push(Rect { x: x - 2.5, y: y - 2.5, w: 5.0, h: 5.0 })
+    }
+    o.push("\n")
+    let order = [k for k in 0..s.change.len()]
+    order.sort_by_key { k => std.u64.MAX - s.change[k].lines() }
+    for k in order {
+        let (x, y) = spot_of(s, k)
+        let c = s.change[k]
+        let lines = "+${c.added} −${c.deleted}"
+        push_mark(mut o, t, c.status, x, y, if t.live { "" } else { "<title>${escaped(c.path)} $lines</title>" })
+        if t.live {
+            let kind = match c.status { .Modified => "modified", .Added => "added", .Deleted => "deleted" }
+            push_hover(mut hover, t, x, y, reach_of(points, k), c.path, "$kind, $lines", page_of(s.links, c.path, c.status == .Deleted))
+        }
+        taken.push(Rect { x: x - 4.0, y: y - 4.0, w: 8.0, h: 8.0 })
+    }
+    o.push("\n")
+    push_names(mut o, s, t, order, mut taken)
+    push_legend(mut o, s, t)
+    o.push(hover)
+    o.push("</svg>\n")
+    o
+}
+
+/// Where file `i` is marked: the middle of its tile, kept whole inside the region.
+priv fn middle_of(s: Scene, i: u64) -> (f64, f64) {
+    let p = s.tiles[i]
+    let b = s.boxes[s.home[i]]
+    (std.f64.clamp(p.cx(), b.x + 9.0, b.x + b.w - 9.0), std.f64.clamp(p.cy(), b.y + LABEL, b.y + b.h - 9.0))
+}
+
+priv fn spot_of(s: Scene, k: u64) -> (f64, f64) { middle_of(s, s.at[k]) }
+
+/// How far from its mark point `k` answers the pointer: halfway to the next mark, within reason.
+priv fn reach_of(points: Vec<(f64, f64)>, k: u64) -> f64 {
+    let (x, y) = points[k]
+    let near: f64 = 24.0
+    for j in 0..points.len() {
+        if j == k { continue }
+        let (a, b) = points[j]
+        near = std.f64.min(near, std.f64.sqrt((a - x) * (a - x) + (b - y) * (b - y)))
+    }
+    std.f64.max(4.0, near / 2.0)
+}
+
+/// `s` as markup, its "+3" in green and its "−3" in red.
+priv fn tallied(t: Theme, s: str) -> str {
+    let out: Vec<str> = []
+    for w in s.split(" ") {
+        out.push(if w.starts_with("+") { "<tspan fill=\"${t.plus}\">${escaped(w)}</tspan>" } else if w.starts_with("−") { "<tspan fill=\"${t.minus}\">${escaped(w)}</tspan>" } else { escaped(w) })
+    }
+    std.text.join(out, " ")
+}
+
+/// An unseen circle of radius `r` that shows a two-line note beside it while the pointer is on either.
+/// Both open `page`, if there is one, and the note reaches the circle so the pointer can cross over.
+priv fn push_hover(mut o: str, t: Theme, cx: f64, cy: f64, r: f64, path: str, note: str, page: str) {
+    let at = Rect { x: cx - r, y: cy - r, w: 2.0 * r, h: 2.0 * r }
+    let icon = if page.is_empty() { 0.0 } else { 18.0 }
+    let most = WIDTH - 2.0 * PAD - 20.0 - icon
+    let first = fitted(path, 12.0, most)
+    let second = fitted(note, 12.0, most)
+    let w = std.f64.max(text_width(first, 12.0) + icon, text_width(second, 12.0)) + 20.0
+    let h: f64 = 40.0
+    let x = std.f64.clamp(at.cx() - w / 2.0, PAD, WIDTH - PAD - w)
+    let above = at.y - h - 6.0 > 4.0
+    let y = if above { at.y - h - 6.0 } else { at.y + at.h + 6.0 }
+    let (tag, close) = if page.is_empty() { ("<g class=\"f\"", "</g></g>\n") } else { ("<a class=\"f\" href=\"${escaped(page)}\"", "</g></a>\n") }
+    o.push("$tag><circle cx=\"${n1(cx)}\" cy=\"${n1(cy)}\" r=\"${n1(r)}\"/><g class=\"t\" font-size=\"12\"><path d=\"M${n1(at.x)} ${n1(if above { y + h - 1.0 } else { at.y + at.h - 1.0 })}h${n1(at.w)}v8h-${n1(at.w)}z\" fill=\"transparent\"/>")
+    o.push("<rect x=\"${n1(x)}\" y=\"${n1(y)}\" width=\"${n1(w)}\" height=\"${n1(h)}\" rx=\"6\" fill=\"${t.page}\" stroke=\"${t.soft}\"/>")
+    o.push("<text x=\"${n1(x + 10.0)}\" y=\"${n1(y + 16.5)}\" fill=\"${if page.is_empty() { t.ink } else { t.link }}\">${escaped(first)}</text>")
+    // a box with an arrow leaving it, pinned to the right so a path that prints wide cannot meet it
+    if !page.is_empty() { o.push("<path d=\"M${n1(x + w - 14.5)} ${n1(y + 8.5)}h-4.5v9h9v-4.5m-4 -5h4.5v4.5m0 -4.5l-5.5 5.5\" fill=\"none\" stroke=\"${t.link}\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>") }
+    o.push("<text x=\"${n1(x + 10.0)}\" y=\"${n1(y + 31.5)}\" fill=\"${t.soft}\">${tallied(t, second)}</text>$close")
+}
+
+priv fn push_mark(mut o: str, t: Theme, status: Status, x: f64, y: f64, tip: str) {
+    let paint = "fill=\"${t.mark}\" stroke=\"${t.mark_line}\" stroke-width=\"1.3\""
+    o.push(match status {
+        .Modified => "<circle cx=\"${n1(x)}\" cy=\"${n1(y)}\" r=\"2.8\" $paint>$tip</circle>",
+        .Added => "<path d=\"M${n1(x)} ${n1(y - 4.0)}l4 4l-4 4l-4 -4z\" $paint>$tip</path>",
+        .Deleted => "<path d=\"M${n1(x - 3.0)} ${n1(y - 3.0)}l6 6m0 -6l-6 6\" fill=\"none\" stroke=\"${t.mark_line}\" stroke-width=\"1.6\">$tip</path>",
+    })
+}
+
+/// Names the biggest changes where there is room, each inside its own region and clear of the rest.
+priv fn push_names(mut o: str, s: Scene, t: Theme, order: Vec<u64>, mut taken: Vec<Rect>) {
+    let used: Vec<u64> = Vec.filled(s.boxes.len(), 0)
+    let total: u64 = 0
+    for k in order {
+        let r = s.home[s.at[k]]
+        if total == 16 { break }
+        if used[r] == 3 || s.change[k].lines() < 10 || is_generated(s.change[k].path) { continue }
+        let room = s.boxes[r].inset(LABEL - 3.0, 3.0)
+        let (px, py) = spot_of(s, k)
+        let name = shown_name(s.change[k].path)
+        let w = text_width(name, 10.5) + 4.0
+        let h: f64 = 13.0
+        let spots: [Rect; 4] = [
+            Rect { x: px + 6.0, y: py - h / 2.0, w, h },
+            Rect { x: px - 6.0 - w, y: py - h / 2.0, w, h },
+            Rect { x: px - w / 2.0, y: py + 5.0, w, h },
+            Rect { x: px - w / 2.0, y: py - 5.0 - h, w, h },
+        ]
+        for spot in spots {
+            if spot.x < room.x || spot.x + w > room.x + room.w || spot.y < room.y || spot.y + h > room.y + room.h { continue }
+            if taken.any({ q => meets(q, spot) }) { continue }
+            o.push("<text x=\"${n1(spot.x + 2.0)}\" y=\"${n1(spot.y + 10.0)}\" font-size=\"10.5\" fill=\"${t.ink}\" stroke=\"${t.page}\" stroke-width=\"3\" stroke-linejoin=\"round\" paint-order=\"stroke\">${escaped(name)}</text>")
+            taken.push(spot)
+            used[r] += 1
+            total += 1
+            break
+        }
+    }
+    o.push("\n")
+}
+
+priv fn push_legend(mut o: str, s: Scene, t: Theme) {
+    let y = HEIGHT - 13.0
+    let x = PAD + 2.0
+    let say = "font-size=\"11\" fill=\"${t.soft}\""
+    o.push("<text x=\"${n1(x)}\" y=\"${n1(y)}\" $say>Lines changed: few</text>")
+    x += text_width("Lines changed: few", 11.0) + 8.0
+    for l in 0..5 {
+        o.push("<rect x=\"${n1(x)}\" y=\"${n1(y - 9.0)}\" width=\"16\" height=\"10\" fill=\"${t.heat[l]}\"/>")
+        x += 16.0
+    }
+    o.push("<text x=\"${n1(x + 7.0)}\" y=\"${n1(y)}\" $say>many</text>")
+    x += 58.0
+    if s.reach.len() > 0 {
+        for l in 0..3 {
+            o.push("<rect x=\"${n1(x)}\" y=\"${n1(y - 9.0)}\" width=\"16\" height=\"10\" fill=\"${t.rain[l]}\"/>")
+            x += 16.0
+        }
+        o.push("<circle cx=\"${n1(x - 8.0)}\" cy=\"${n1(y - 4.0)}\" r=\"2\" fill=\"${t.rain_mark}\" stroke=\"${t.page}\" stroke-width=\".8\"/><text x=\"${n1(x + 7.0)}\" y=\"${n1(y)}\" $say>${plural(s.reach.len(), "unchanged file")} ${if s.reach.len() == 1 { "uses" } else { "use" }} the changed code</text>")
+    }
+    let at = WIDTH - PAD - 206.0
+    let kinds: [(Status, str); 3] = [(.Modified, "modified"), (.Added, "added"), (.Deleted, "deleted")]
+    for (kind, word) in kinds {
+        push_mark(mut o, t, kind, at, y - 4.0, "")
+        o.push("<text x=\"${n1(at + 8.0)}\" y=\"${n1(y)}\" $say>$word</text>")
+        at += text_width(word, 11.0) + 24.0
+    }
+    o.push("\n")
+}
+
+pub fn plural(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+test "a drawing names the change and escapes it" {
+    let files = [File { path: "docs/a&b.md", lines: 30 }, File { path: "src/auth/x.ts", lines: 90 }, File { path: "src/page.ts", lines: 400 }].to_vec()
+    let change = [Change { path: "docs/a&b.md", added: 40, deleted: 0, status: .Modified }, Change { path: "src/gone.ts", added: 0, deleted: 25, status: .Deleted }].to_vec()
+    let s = scene_of(weighed(sample(), files), "Fix <it>", move files, move change, Map.new<str, Uses>(), Links {})
+    assert s.files.len() == 4
+    for t in [Theme.light(), Theme.dark()] {
+        let d = svg(s, t)
+        assert d.contains("Fix &lt;it&gt;")
+        assert d.contains("a&amp;b.md")
+        assert d.contains("2 files · <tspan fill=\"${t.plus}\">+40</tspan> <tspan fill=\"${t.minus}\">−25</tspan>")
+        assert !d.contains("NaN")
+    }
+}
+
+test "the map holds still from one change to the next" {
+    let files = [File { path: "docs/a.md", lines: 30 }, File { path: "src/auth/x.ts", lines: 90 }, File { path: "src/page.ts", lines: 400 }].to_vec()
+    let a = weighed(sample(), files)
+    let one = scene_of(a.clone(), "one", files.clone(), [Change { path: "docs/a.md", added: 1, deleted: 0, status: .Modified }].to_vec(), Map.new<str, Uses>(), Links {})
+    let two = scene_of(move a, "two", move files, [Change { path: "src/page.ts", added: 700, deleted: 9, status: .Modified }].to_vec(), Map.new<str, Uses>(), Links {})
+    for i in 0..one.boxes.len() { assert one.boxes[i].x == two.boxes[i].x && one.boxes[i].w == two.boxes[i].w && one.boxes[i].h == two.boxes[i].h }
+    for i in 0..one.tiles.len() { assert one.tiles[i].x == two.tiles[i].x && one.tiles[i].y == two.tiles[i].y }
+}
+
+test "a file named for its folder says which" {
+    assert shown_name("lambda/slack/index.js") == "slack/index.js"
+    assert shown_name("lambda/slack/reply.js") == "reply.js"
+    assert shown_name("index.js") == "index.js"
+}
+
+test "the live drawing suits both themes and answers the pointer" {
+    let files = [File { path: "docs/a&b.md", lines: 30 }, File { path: "src/auth/x.ts", lines: 90 }, File { path: "src/page.ts", lines: 400 }].to_vec()
+    let change = [Change { path: "docs/a&b.md", added: 40, deleted: 2, status: .Modified }].to_vec()
+    let reach: Map<str, Uses> = Map.new()
+    reach.insert("src/page.ts", Uses { names: ["cartTotal"], line: 7, count: 1 })
+    let s = scene_of(weighed(sample(), files), "Fix", move files, move change, move reach, Links { site: "https://github.com/o/r", head: "abc", base: "def" })
+    let d = svg(s, Theme.live())
+    assert std.text.count(d, "class=\"f\"") == 2
+    assert d.contains("docs/a&amp;b.md</text>") && d.contains("modified, <tspan fill=\"var(--plus)\">+40</tspan>")
+    assert d.contains("unchanged, uses cartTotal on line 7")
+    assert d.contains("href=\"https://github.com/o/r/blob/abc/docs/a%26b.md\"") || d.contains("href=\"https://github.com/o/r/blob/abc/docs/a&amp;b.md\"")
+    assert d.contains("prefers-color-scheme:dark") && d.contains("--page:#0d1117")
+    assert !svg(s, Theme.light()).contains("<style>")
+}
+
+test "a remote gives its page and never its sign-in" {
+    for r in ["https://github.com/o/r", "https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "https://x-access-token:secret@github.com/o/r"] { assert site_of(r) == "https://github.com/o/r" }
+    for r in ["", "https://gitlab.com/o/r", "https://notgithub.com/o/r", "https://github.com.evil.io/o/r", "/srv/github.com/o/r"] { assert site_of(r) == "" }
+    assert page_of(Links { site: "https://github.com/o/r", head: "h", base: "b" }, "a b/c#d?.ts", true) == "https://github.com/o/r/blob/b/a%20b/c%23d%3F.ts"
+}

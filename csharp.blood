@@ -1,0 +1,1278 @@
+/// Which C# files use what a change touched. C# names no files when it uses something, so this
+/// indexes the types and members of the repository and works out what each receiver is. It reads
+/// syntax only: what comes from outside packages, and generated code, it does not know. Of an `#if` it
+/// reads the first branch; the grammar leaves the others unread.
+namespace warmfront
+
+@derive(std.Show)
+pub struct CsKinds {
+    identifier: u32, generic: u32, qualified: u32, alias_qualified: u32, nullable: u32, array: u32, by_ref: u32, implicit_type: u32, type_args: u32,
+    space: u32, file_space: u32, using_line: u32, modifier: u32, comment: u32, attribute: u32,
+    types: [u32; 6], delegate_: u32, enumeration: u32, contract: u32, record: u32, enum_member: u32, base_list: u32, base_call: u32, explicit: u32,
+    method: u32, property: u32, constructor: u32, field: u32, event_field: u32, event: u32, extension: u32, receiver_parameter: u32,
+    parameters: u32, parameter: u32, implicit_parameter: u32, declaration: u32, declarator: u32, foreach: u32, typed_names: [u32; 5], out_name: u32,
+    member: u32, binding: u32, conditional: u32, call: u32, create: u32, create_implicit: u32, cast: u32, as_type: u32, awaited: u32, element: u32, choice: u32, with_new: u32, with_part: u32,
+    assignment: u32, initializer: u32, subpattern: u32, recursive: u32, properties: u32, lambda: u32, argument: u32, arguments: u32, passing: [u32; 2], built_in: u32, quotes: [u32; 4], number: u32, truth: u32,
+    f_name: u32, f_type: u32, f_returns: u32, f_body: u32, f_parameters: u32, f_expression: u32, f_condition: u32, f_function: u32, f_arguments: u32, f_left: u32, f_right: u32, f_qualifier: u32, f_value: u32, f_alias: u32, f_consequence: u32,
+}
+
+const CSHARP: u32 = 2
+
+pub fn cs_kinds() -> CsKinds needs { TreeSitter } {
+    CsKinds {
+        identifier: kind_id(CSHARP, "identifier"), generic: kind_id(CSHARP, "generic_name"), qualified: kind_id(CSHARP, "qualified_name"), alias_qualified: kind_id(CSHARP, "alias_qualified_name"), nullable: kind_id(CSHARP, "nullable_type"), array: kind_id(CSHARP, "array_type"), by_ref: kind_id(CSHARP, "ref_type"), implicit_type: kind_id(CSHARP, "implicit_type"), type_args: kind_id(CSHARP, "type_argument_list"),
+        space: kind_id(CSHARP, "namespace_declaration"), file_space: kind_id(CSHARP, "file_scoped_namespace_declaration"), using_line: kind_id(CSHARP, "using_directive"), modifier: kind_id(CSHARP, "modifier"), comment: kind_id(CSHARP, "comment"), attribute: kind_id(CSHARP, "attribute"),
+        types: [kind_id(CSHARP, "class_declaration"), kind_id(CSHARP, "struct_declaration"), kind_id(CSHARP, "record_declaration"), kind_id(CSHARP, "interface_declaration"), kind_id(CSHARP, "enum_declaration"), kind_id(CSHARP, "delegate_declaration")], delegate_: kind_id(CSHARP, "delegate_declaration"),
+        enumeration: kind_id(CSHARP, "enum_declaration"), contract: kind_id(CSHARP, "interface_declaration"), record: kind_id(CSHARP, "record_declaration"), enum_member: kind_id(CSHARP, "enum_member_declaration"), base_list: kind_id(CSHARP, "base_list"), base_call: kind_id(CSHARP, "primary_constructor_base_type"), explicit: kind_id(CSHARP, "explicit_interface_specifier"),
+        method: kind_id(CSHARP, "method_declaration"), property: kind_id(CSHARP, "property_declaration"), constructor: kind_id(CSHARP, "constructor_declaration"), field: kind_id(CSHARP, "field_declaration"), event_field: kind_id(CSHARP, "event_field_declaration"), event: kind_id(CSHARP, "event_declaration"), extension: kind_id(CSHARP, "extension_declaration"), receiver_parameter: kind_id(CSHARP, "receiver_parameter"),
+        parameters: kind_id(CSHARP, "parameter_list"), parameter: kind_id(CSHARP, "parameter"), implicit_parameter: kind_id(CSHARP, "implicit_parameter"), declaration: kind_id(CSHARP, "variable_declaration"), declarator: kind_id(CSHARP, "variable_declarator"), foreach: kind_id(CSHARP, "foreach_statement"),
+        typed_names: [kind_id(CSHARP, "declaration_pattern"), kind_id(CSHARP, "recursive_pattern"), kind_id(CSHARP, "catch_declaration"), kind_id(CSHARP, "tuple_element"), kind_id(CSHARP, "receiver_parameter")], out_name: kind_id(CSHARP, "declaration_expression"),
+        member: kind_id(CSHARP, "member_access_expression"), binding: kind_id(CSHARP, "member_binding_expression"), conditional: kind_id(CSHARP, "conditional_access_expression"), call: kind_id(CSHARP, "invocation_expression"), create: kind_id(CSHARP, "object_creation_expression"), create_implicit: kind_id(CSHARP, "implicit_object_creation_expression"), cast: kind_id(CSHARP, "cast_expression"), as_type: kind_id(CSHARP, "as_expression"), awaited: kind_id(CSHARP, "await_expression"), element: kind_id(CSHARP, "element_access_expression"), choice: kind_id(CSHARP, "conditional_expression"), with_new: kind_id(CSHARP, "with_expression"), with_part: kind_id(CSHARP, "with_initializer"),
+        assignment: kind_id(CSHARP, "assignment_expression"), initializer: kind_id(CSHARP, "initializer_expression"), subpattern: kind_id(CSHARP, "subpattern"), recursive: kind_id(CSHARP, "recursive_pattern"), properties: kind_id(CSHARP, "property_pattern_clause"), lambda: kind_id(CSHARP, "lambda_expression"), argument: kind_id(CSHARP, "argument"), arguments: kind_id(CSHARP, "argument_list"),
+        passing: [kind_id(CSHARP, "parenthesized_expression"), kind_id(CSHARP, "postfix_unary_expression")], built_in: kind_id(CSHARP, "predefined_type"), quotes: [kind_id(CSHARP, "string_literal"), kind_id(CSHARP, "verbatim_string_literal"), kind_id(CSHARP, "raw_string_literal"), kind_id(CSHARP, "interpolated_string_expression")], number: kind_id(CSHARP, "integer_literal"), truth: kind_id(CSHARP, "boolean_literal"),
+        f_name: field_id(CSHARP, "name"), f_type: field_id(CSHARP, "type"), f_returns: field_id(CSHARP, "returns"), f_body: field_id(CSHARP, "body"), f_parameters: field_id(CSHARP, "parameters"), f_expression: field_id(CSHARP, "expression"), f_condition: field_id(CSHARP, "condition"), f_function: field_id(CSHARP, "function"), f_arguments: field_id(CSHARP, "arguments"), f_left: field_id(CSHARP, "left"), f_right: field_id(CSHARP, "right"), f_qualifier: field_id(CSHARP, "qualifier"), f_value: field_id(CSHARP, "value"), f_alias: field_id(CSHARP, "alias"), f_consequence: field_id(CSHARP, "consequence"),
+    }
+}
+
+/// A call whose arguments are not known, and the most a `params` method takes.
+const ANY: u64 = 255
+
+@derive(Copy, Eq)
+priv struct Place { file: u64, node: u64 }
+
+/// What an expression is: a type of this repository (`id`), and the syntax that named it if any,
+/// from which type arguments are read. Neither means nothing is known. A `rough` one stands in for
+/// something reached through it, so it shows only what that is likely to hold.
+@derive(Copy)
+priv struct Shape { id: u64, at: Place, rough: bool = false }
+
+priv fn Shape.roughly(s: Shape) -> Shape { Shape { id: s.id, at: s.at, rough: true } }
+
+priv struct CsType { name: str, arity: u64, scope: str, outer: u64, contract: bool, parts: Vec<Place>, bases: Vec<Place>, members: Vec<u64> }
+
+/// `result` and `params` are nodes of `at.file`, 0 where there are none. `extends` is 1 for a method
+/// with a `this` parameter and 2 for one in an `extension` block. One `apart` is written `IFoo.Bar`, and
+/// only answers calls through the interface.
+priv struct CsMember { name: str, owner: u64, at: Place, result: u64, params: u64, least: u64, most: u64, hidden: bool, extends: u64, apart: bool }
+
+priv struct CsFile {
+    path: str, tree: Tree<CsKinds>, parents: Vec<u32>, scope: str, usings: Vec<str>, statics: Vec<str>, aliases: Vec<(str, u64)>,
+    types: Vec<(u64, u64)>, members: Vec<(u64, u64)>,
+}
+
+pub struct Cs {
+    k: CsKinds, files: Vec<CsFile>, types: Vec<CsType>, members: Vec<CsMember>, named: Map<str, Vec<u64>>,
+    /// extension methods by name, and namespaces used throughout a folder
+    extensions: Map<str, Vec<u64>>, everywhere: Vec<(str, str)>, offered: Vec<str>, projects: Vec<str>,
+}
+
+pub fn Cs.new() -> Cs needs { TreeSitter } { Cs { k: cs_kinds(), files: [], types: [], members: [], named: Map.new(), extensions: Map.new(), everywhere: [], offered: [], projects: [] } }
+
+priv fn dotted(a: str, b: str) -> str { if a.is_empty() { b.clone() } else { "$a.$b" } }
+
+priv fn bare(s: str) -> str { s.replace(" ", "").replace("global::", "") }
+
+priv fn CsFile.said(f: CsFile, i: u64) -> str { f.tree.said(i) }
+priv fn CsFile.kind(f: CsFile, i: u64) -> u32 { f.tree.nodes[i].kind }
+priv fn CsFile.end(f: CsFile, i: u64) -> u64 { f.tree.nodes[i].next.to_u64() }
+priv fn CsFile.line(f: CsFile, i: u64) -> u64 { f.tree.nodes[i].line.to_u64() }
+priv fn CsFile.up(f: CsFile, i: u64) -> u64 { f.parents[i].to_u64() }
+
+/// Adds a file to the index.
+pub fn Cs.add(mut c: Cs, path: str, move text: Vec<u8>) needs { TreeSitter } {
+    let nodes = parsed(CSHARP, text)
+    if nodes.is_empty() { return }
+    let parents: Vec<u32> = Vec.filled(nodes.len(), 0)
+    let open: Vec<u64> = []
+    for i in 0..nodes.len() {
+        while open.len() > 0 && nodes[open[open.len() - 1]].next.to_u64() <= i { open.truncate(open.len() - 1) }
+        if open.len() > 0 { parents[i] = open[open.len() - 1].to_u32() }
+        open.push(i)
+    }
+    c.files.push(CsFile { path: path.clone(), tree: Tree { k: c.k.clone(), text: move text, nodes: move nodes }, parents: move parents, scope: "", usings: [], statics: [], aliases: [], types: [], members: [] })
+    let file = c.files.len() - 1
+    c.walk(file, 0, "")
+}
+
+/// The folder of the project that `path` is in, or its own folder if there is none.
+priv fn Cs.project_of(c: Cs, path: str) -> str {
+    let best: Option<str> = .None
+    for p in c.projects { if is_inside(path, p) && p.len() >= (best ?? "").len() { best = .Some(p.clone()) } }
+    best ?? folder_of(path)
+}
+
+/// Learns the namespaces a project file uses for everything in its folder. Goes before the files that
+/// are in it.
+pub fn Cs.learn(mut c: Cs, path: str, text: str) {
+    if path.ends_with(".csproj") { c.projects.push(folder_of(path)) }
+    for part in text.split("<Using ") {
+        if !part.starts_with("Include=\"") { continue }
+        let end = part.find_from("\"", 9) ?? continue
+        c.everywhere.push((folder_of(path), part[9..end].clone()))
+        // any project can import these
+        if !path.ends_with(".csproj") { c.offered.push(part[9..end].clone()) }
+    }
+}
+
+priv fn Cs.walk(mut c: Cs, file: u64, i: u64, scope: str) {
+    let k = c.k.clone()
+    for n in c.files[file].tree.children(i) {
+        let kind = c.files[file].kind(n)
+        if kind == k.space || kind == k.file_space {
+            let at = c.files[file].tree.field(n, k.f_name) ?? continue
+            let inner = dotted(scope, bare(c.files[file].said(at)))
+            c.files[file].scope = inner.clone()
+            c.walk(file, c.files[file].tree.field(n, k.f_body) ?? n, inner)
+        } else if kind == k.using_line {
+            c.use_line(file, n)
+        } else if k.types.any({ t => t == kind }) {
+            c.declare(file, n, scope, NONE)
+        }
+    }
+}
+
+priv fn Cs.use_line(mut c: Cs, file: u64, n: u64) {
+    let k = c.k.clone()
+    let words = c.files[file].said(n)
+    let what: u64 = 0
+    for m in c.files[file].tree.children(n) {
+        let kind = c.files[file].kind(m)
+        if (kind == k.identifier || kind == k.qualified || kind == k.generic || kind == k.alias_qualified) && c.files[file].tree.nodes[m].field != k.f_name { what = m }
+    }
+    if what == 0 { return }
+    if c.files[file].tree.field(n, k.f_name) is .Some(alias) { let name = c.files[file].said(alias); c.files[file].aliases.push((name, what)); return }
+    let name = bare(c.files[file].said(what))
+    if words.contains("static ") { c.files[file].statics.push(name) } else if words.starts_with("global ") { c.everywhere.push((c.project_of(c.files[file].path), name)) } else { c.files[file].usings.push(name) }
+}
+
+priv fn CsFile.has(f: CsFile, i: u64, word: str) -> bool {
+    for m in f.tree.children(i) { if f.kind(m) == f.tree.k.modifier && f.said(m) == word { return true } }
+    false
+}
+
+priv fn Cs.declare(mut c: Cs, file: u64, n: u64, scope: str, outer: u64) {
+    let k = c.k.clone()
+    let at = c.files[file].tree.field(n, k.f_name) ?? return
+    let name = c.files[file].said(at)
+    let kind = c.files[file].kind(n)
+    let arity: u64 = 0
+    let header: u64 = 0
+    let bases: Vec<Place> = []
+    for m in c.files[file].tree.children(n) {
+        let was = c.files[file].kind(m)
+        if was == k.parameters { header = m }
+        if was == k.base_list {
+            for b in c.files[file].tree.children(m) {
+                let one = c.files[file].kind(b)
+                if one == k.identifier || one == k.generic || one == k.qualified || one == k.alias_qualified { bases.push(Place { file, node: b }) }
+                if one == k.base_call { if c.files[file].tree.field(b, k.f_type) is .Some(t) { bases.push(Place { file, node: t }) } }
+            }
+        }
+        // `<T, U>` holds a node for each and the marks between
+        if c.files[file].tree.nodes[m].start == c.files[file].tree.nodes[at].end && c.files[file].said(m).starts_with("<") { arity = (c.files[file].tree.children(m).len() - 1) / 2 }
+    }
+    // the parts of a partial type are one
+    let key = "$name`$arity"
+    let same = c.named.lookup(key) ?? Vec.new<u64>()
+    let id = NONE
+    for s in same { if c.types[s].scope == scope && c.types[s].outer == outer { id = s } }
+    if id == NONE {
+        id = c.types.len()
+        c.types.push(CsType { name: name.clone(), arity, scope: scope.clone(), outer, contract: kind == k.contract, parts: [], bases: [], members: [] })
+        same.push(id)
+        c.named.insert(key, move same)
+    }
+    c.types[id].parts.push(Place { file, node: n })
+    for b in bases { c.types[id].bases.push(b) }
+    c.files[file].types.push((n, id))
+    if header != 0 && kind != k.delegate_ {
+        let (least, most) = c.files[file].takes(header)
+        c.member(id, ".ctor", Place { file, node: header }, 0, header, least, most, false, 0)
+        if kind == k.record {
+            for p in c.files[file].tree.children(header) {
+                if c.files[file].kind(p) != k.parameter { continue }
+                let own = c.files[file].tree.field(p, k.f_name) ?? continue
+                c.member(id, c.files[file].said(own), Place { file, node: p }, c.files[file].tree.field(p, k.f_type) ?? 0, 0, 0, ANY, false, 0)
+            }
+        }
+    }
+    if c.files[file].tree.field(n, k.f_body) is .Some(body) { c.fill(file, body, id, 0) }
+}
+
+/// The least and most arguments a parameter list takes.
+priv fn CsFile.takes(f: CsFile, list: u64) -> (u64, u64) {
+    let least: u64 = 0
+    let most: u64 = 0
+    for p in f.tree.children(list) {
+        if f.kind(p) != f.tree.k.parameter { if f.said(p) == "params" { most = ANY }; continue }
+        if f.has(p, "params") { most = ANY; continue }
+        most = std.num.min(most + 1, ANY)
+        if !f.tree.children(p).any({ x => f.tree.nodes[x].leaf == 1 && f.said(x) == "=" }) { least += 1 }
+    }
+    (least, most)
+}
+
+priv fn Cs.member(mut c: Cs, owner: u64, name: str, at: Place, result: u64, params: u64, least: u64, most: u64, hidden: bool, extends: u64) {
+    let id = c.members.len()
+    c.members.push(CsMember { name: name.clone(), owner, at, result, params, least, most, hidden, extends, apart: false })
+    c.types[owner].members.push(id)
+    c.files[at.file].members.push((at.node, id))
+    if extends > 0 {
+        let list = c.extensions.lookup(name) ?? Vec.new<u64>()
+        list.push(id)
+        c.extensions.insert(name.clone(), move list)
+    }
+}
+
+/// Reads the members in `body` into type `id`.
+priv fn Cs.fill(mut c: Cs, file: u64, body: u64, id: u64, inside: u64) {
+    let k = c.k.clone()
+    for n in c.files[file].tree.children(body) {
+        let kind = c.files[file].kind(n)
+        if k.types.any({ t => t == kind }) {
+            c.declare(file, n, dotted(c.types[id].scope, c.types[id].name), id)
+            continue
+        }
+        if kind == k.extension {
+            for m in c.files[file].tree.children(n) { if c.files[file].kind(m) != k.receiver_parameter { c.fill(file, m, id, 2) } }
+            continue
+        }
+        let hidden = !(["public", "internal", "protected"].any({ w => c.files[file].has(n, w) }) || c.types[id].contract || c.files[file].tree.children(n).any({ m => c.files[file].kind(m) == k.explicit }))
+        if kind == k.enum_member || kind == k.property || kind == k.event || kind == k.method || kind == k.constructor {
+            let at = c.files[file].tree.field(n, k.f_name) ?? continue
+            let name = if kind == k.constructor { ".ctor" } else { c.files[file].said(at) }
+            let params = c.files[file].tree.field(n, k.f_parameters) ?? 0
+            let (least, most) = if params == 0 { (0u64, ANY) } else { c.files[file].takes(params) }
+            let result = c.files[file].tree.field(n, if kind == k.method { k.f_returns } else { k.f_type }) ?? 0
+            let extends = if inside > 0 { inside } else if params != 0 && c.files[file].tree.children(params).any({ p => c.files[file].has(p, "this") }) { 1u64 } else { 0u64 }
+            c.member(id, name, Place { file, node: n }, result, params, least, most, hidden && kind != k.enum_member, extends)
+            if c.files[file].tree.children(n).any({ m => c.files[file].kind(m) == k.explicit }) { let last = c.members.len() - 1; c.members[last].apart = true }
+        } else if kind == k.field || kind == k.event_field {
+            for d in c.files[file].tree.children(n) {
+                if c.files[file].kind(d) != k.declaration { continue }
+                let result = c.files[file].tree.field(d, k.f_type) ?? 0
+                for v in c.files[file].tree.children(d) {
+                    if c.files[file].kind(v) != k.declarator { continue }
+                    let at = c.files[file].tree.field(v, k.f_name) ?? continue
+                    c.member(id, c.files[file].said(at), Place { file, node: v }, result, 0, 0, ANY, hidden, 0)
+                }
+            }
+        }
+    }
+}
+
+// What names mean
+
+/// The innermost type around node `i`.
+priv fn CsFile.type_at(f: CsFile, i: u64) -> u64 {
+    let best = NONE
+    // outer types come before the ones in them
+    for (n, id) in f.types { if n <= i && i < f.end(n) { best = id } }
+    best
+}
+
+priv fn CsFile.member_at(f: CsFile, i: u64) -> u64 {
+    let best = NONE
+    for (n, id) in f.members { if n <= i && i < f.end(n) { best = id } }
+    best
+}
+
+/// How well `file` sees namespace `scope`: 0 not at all, more for the closer.
+priv fn Cs.sees(c: Cs, file: u64, scope: str) -> u64 {
+    let f = c.files[file]
+    if scope.is_empty() { return 1 }
+    if f.scope == scope { return 1000 }
+    if f.scope.starts_with("$scope.") { return 10 + scope.len() }
+    if f.usings.contains(scope) { return 5 }
+    for (dir, name) in c.everywhere { if name == scope && is_inside(f.path, dir) { return 4 } }
+    // `using Sub;` inside `namespace Outer` means Outer.Sub
+    for u in f.usings { if scope.ends_with(".$u") && f.scope.starts_with(scope[0..scope.len() - u.len() - 1].clone()) { return 3 } }
+    if c.offered.contains(scope) { 1 } else { 0 }
+}
+
+/// The type `name` means in `file` inside type `around`, `qualifier` being what stands before the dot.
+priv fn Cs.find_type(c: Cs, file: u64, around: u64, name: str, arity: u64, qualifier: str) -> u64 {
+    let list = c.named.get_view("$name`$arity") ?? return NONE
+    let best = NONE
+    let most: u64 = 0
+    for id in list {
+        let t = c.types[id]
+        let score: u64 = 0
+        if !qualifier.is_empty() {
+            if t.scope == qualifier { score = 2000 } else if t.scope.ends_with(".$qualifier") { score = 100 }
+        } else if t.outer != NONE {
+            let e = around
+            while e != NONE {
+                if e == t.outer { score = 5000 } else if c.ancestors(e).any({ a => a == t.outer }) { score = std.num.max(score, 4000) }
+                e = c.types[e].outer
+            }
+            if c.files[file].statics.contains(t.scope) { score = std.num.max(score, 3) }
+        } else {
+            score = c.sees(file, t.scope)
+        }
+        if score > most { most = score; best = id }
+    }
+    best
+}
+
+priv fn nowhere() -> Shape { Shape { id: NONE, at: Place { file: 0, node: 0 } } }
+
+/// What the type written at `at` is, as seen inside type `around`.
+priv fn Cs.shape(c: Cs, at: Place, around: u64) -> Shape {
+    let f = c.files[at.file]
+    let k = c.k
+    let kind = f.kind(at.node)
+    if at.node == 0 || kind == k.implicit_type { return nowhere() }
+    if kind == k.nullable || kind == k.by_ref { return c.shape(Place { file: at.file, node: f.tree.field(at.node, k.f_type) ?? return nowhere() }, around) }
+    if kind == k.identifier {
+        let name = f.said(at.node)
+        for (alias, what) in f.aliases { if alias == name { return c.shape(Place { file: at.file, node: what }, NONE) } }
+        return Shape { id: c.find_type(at.file, around, name, 0, ""), at }
+    }
+    if kind == k.generic { return Shape { id: c.find_type(at.file, around, f.said(at.node + 1), f.type_args(at.node).len(), ""), at } }
+    if kind == k.qualified || kind == k.alias_qualified {
+        let name = f.tree.field(at.node, k.f_name) ?? return nowhere()
+        let before = if f.tree.field(at.node, k.f_qualifier) is .Some(q) { bare(f.said(q)) } else { "" }
+        let generic = f.kind(name) == k.generic
+        return Shape { id: c.find_type(at.file, around, f.said(if generic { name + 1 } else { name }), if generic { f.type_args(name).len() } else { 0 }, before), at: Place { file: at.file, node: name } }
+    }
+    Shape { id: NONE, at }
+}
+
+priv fn CsFile.type_args(f: CsFile, generic: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in f.tree.children(generic) {
+        if f.kind(a) != f.tree.k.type_args { continue }
+        for t in f.tree.children(a) { if f.tree.nodes[t].leaf == 0 || f.said(t) != "<" && f.said(t) != ">" && f.said(t) != "," { out.push(t) } }
+    }
+    out
+}
+
+/// What `s` holds: the last type argument of a generic type, or the element of an array.
+priv fn Cs.inner(c: Cs, s: Shape) -> Shape {
+    if s.at.node == 0 { return nowhere() }
+    let f = c.files[s.at.file]
+    let around = f.type_at(s.at.node)
+    if f.kind(s.at.node) == c.k.array { return c.shape(Place { file: s.at.file, node: f.tree.field(s.at.node, c.k.f_type) ?? return nowhere() }, around) }
+    if f.kind(s.at.node) != c.k.generic { return nowhere() }
+    let args = f.type_args(s.at.node)
+    if args.is_empty() { nowhere() } else { c.shape(Place { file: s.at.file, node: args[args.len() - 1] }, around) }
+}
+
+/// `id`'s base types in this repository, nearest first.
+pub fn Cs.ancestors(c: Cs, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let next: Vec<u64> = [id]
+    let at: u64 = 0
+    while at < next.len() && at < 64 {
+        for b in c.types[next[at]].bases {
+            let f = c.files[b.file]
+            let name = if f.kind(b.node) == c.k.generic { f.said(b.node + 1) } else { f.said(b.node) }
+            // a base is looked up from outside the type, which also keeps this from chasing its tail
+            let up = if f.kind(b.node) == c.k.identifier || f.kind(b.node) == c.k.generic {
+                c.find_base(b.file, c.types[next[at]].outer, name, if f.kind(b.node) == c.k.generic { f.type_args(b.node).len() } else { 0 })
+            } else { c.shape(b, NONE).id }
+            if up != NONE && up != id && !out.contains(up) { out.push(up); next.push(up) }
+        }
+        at += 1
+    }
+    out
+}
+
+priv fn Cs.find_base(c: Cs, file: u64, outer: u64, name: str, arity: u64) -> u64 {
+    let list = c.named.get_view("$name`$arity") ?? return NONE
+    let best = NONE
+    let most: u64 = 0
+    for id in list {
+        let score = if c.types[id].outer == NONE { c.sees(file, c.types[id].scope) } else {
+            let e = outer
+            let near: u64 = 0
+            while e != NONE { if e == c.types[id].outer { near = 5000 }; e = c.types[e].outer }
+            near
+        }
+        if score > most { most = score; best = id }
+    }
+    best
+}
+
+priv fn fits(m: CsMember, count: u64) -> bool { count == ANY || m.least <= count && count <= m.most }
+
+/// The members `name` of type `id` that take `count` arguments, from the nearest type that has any.
+priv fn Cs.lookup(c: Cs, id: u64, name: str, count: u64) -> Vec<u64> {
+    let own = [m for m in c.types[id].members if c.members[m].name == name && c.members[m].extends == 0 && !c.members[m].apart && fits(c.members[m], count)]
+    if !own.is_empty() { return own }
+    for a in c.ancestors(id) {
+        let up = [m for m in c.types[a].members if c.members[m].name == name && c.members[m].extends == 0 && !c.members[m].apart && fits(c.members[m], count)]
+        if !up.is_empty() { return up }
+    }
+    []
+}
+
+/// The extension methods `name` that `file` can call on `on`, whose own name is `said`, with `count` arguments.
+priv fn Cs.extending(c: Cs, file: u64, on: Shape, said: str, name: str, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in c.extensions.get_view(name) ?? return out {
+        let e = c.members[m]
+        let given = if count == ANY { ANY } else { count + (if e.extends == 1 { 1u64 } else { 0u64 }) }
+        if !fits(e, given) || c.sees(file, c.types[e.owner].scope) == 0 { continue }
+        let wants = c.shape(c.receiver_type(m), e.owner).id
+        if wants != NONE && on.id != NONE && wants != on.id && !c.ancestors(on.id).any({ a => a == wants }) { continue }
+        // a known outside type cannot be one of ours, nor another outside one
+        if on.id == NONE && on.at.node != 0 && !on.rough && (wants != NONE || !c.may_be(on.at, c.receiver_type(m))) { continue }
+        if wants == NONE && on.id == NONE && (on.at.node == 0 || on.rough) && !hinted(said, c.head(c.receiver_type(m))) { continue }
+        out.push(m)
+    }
+    out
+}
+
+/// Whether something named `said`, of a type nobody knows, may be a `type_`: `token` a CancellationToken.
+priv fn hinted(said: str, type_: str) -> bool {
+    if said.is_empty() || type_.is_empty() || is_blank(type_) || std.text.lower(type_[0..1]) == type_[0..1] { return true }
+    if type_.len() > 1 && type_.starts_with("I") && type_[1..2] != std.text.lower(type_[1..2]) { return true }
+    std.text.lower(type_).contains(std.text.lower(said)) || std.text.lower(said).contains(std.text.lower(type_))
+}
+
+/// Whether the outside type written at `given` may pass for the one at `want`, going by their names.
+priv fn Cs.may_be(c: Cs, given: Place, want: Place) -> bool {
+    let is = c.head(given)
+    let to = c.head(want)
+    if is.is_empty() || to.is_empty() || to == "object" || is_blank(to) || is_blank(is) || is.ends_with(to) { return true }
+    // interfaces, and arrays that are taken for them
+    to.len() > 1 && to.starts_with("I") && to[1..2] != std.text.lower(to[1..2])
+}
+
+/// The name of the type written at `at`, without what it is given; empty for one without a name.
+priv fn Cs.head(c: Cs, at: Place) -> str {
+    let f = c.files[at.file]
+    let kind = f.kind(at.node)
+    if kind == c.k.generic { return f.said(at.node + 1) }
+    if kind == c.k.nullable { return c.head(Place { file: at.file, node: f.tree.field(at.node, c.k.f_type) ?? return "" }) }
+    if kind == c.k.identifier || kind == c.k.built_in { return f.said(at.node) }
+    ""
+}
+
+/// Where extension method `m` writes the type it extends.
+priv fn Cs.receiver_type(c: Cs, m: u64) -> Place {
+    let e = c.members[m]
+    let f = c.files[e.at.file]
+    let list = e.params
+    if e.extends == 2 {
+        let up = f.up(e.at.node)
+        while up != 0 && f.kind(up) != c.k.extension { up = f.up(up) }
+        list = up
+    }
+    for p in f.tree.children(list) { if f.kind(p) == c.k.parameter || f.kind(p) == c.k.receiver_parameter { return Place { file: e.at.file, node: f.tree.field(p, c.k.f_type) ?? 0 } } }
+    Place { file: e.at.file, node: 0 }
+}
+
+/// What member `m` gives when used on `on`.
+priv fn Cs.result_of(c: Cs, m: u64, on: Shape) -> Shape {
+    let e = c.members[m]
+    if e.result == 0 { return nowhere() }
+    // `T Add<T>(this T on)` hands back what it was called on
+    if e.extends > 0 && c.files[e.at.file].kind(e.result) == c.k.identifier {
+        let from = c.receiver_type(m)
+        if from.node != 0 && c.files[e.at.file].said(from.node) == c.files[e.at.file].said(e.result) { return on }
+    }
+    let s = c.shape(Place { file: e.at.file, node: e.result }, e.owner)
+    // a bare type parameter: take what the receiver was given for it
+    if s.id == NONE && on.at.node != 0 && c.files[e.at.file].kind(e.result) == c.k.identifier && c.types[e.owner].arity > 0 { c.inner(on) } else { s }
+}
+
+// What expressions are
+
+priv struct Callee { on: Shape, members: Vec<u64>, name: u64 }
+
+priv fn CsFile.args(f: CsFile, call: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in f.tree.children(f.tree.field(call, f.tree.k.f_arguments) ?? call) {
+        if f.kind(a) == f.tree.k.argument { out.push(a) }
+        if f.kind(a) == f.tree.k.arguments { for b in f.tree.children(a) { if f.kind(b) == f.tree.k.argument { out.push(b) } } }
+    }
+    out
+}
+
+/// The members `call` can reach on `on`, as C# picks them: the nearest type's overloads that take the
+/// arguments, then extension methods, then whichever comes closest.
+priv fn Cs.invoked(c: Cs, file: u64, call: u64, on: Shape, said: str, name: str, depth: u64) -> Vec<u64> {
+    let count = c.files[file].args(call).len()
+    let near: Vec<u64> = []
+    let least = ANY
+    if on.id != NONE {
+        let line: Vec<u64> = [on.id]
+        line.append_move(c.ancestors(on.id))
+        for id in line {
+            let (list, off) = c.closest(file, call, [m for m in c.types[id].members if c.members[m].name == name && c.members[m].extends == 0 && !c.members[m].apart && fits(c.members[m], count)], false, depth)
+            if off < least { least = off; near = list }
+            if least == 0 { return near }
+        }
+        // `Extensions.Method(it)`
+        if near.is_empty() {
+            let (list, _) = c.closest(file, call, [m for m in c.types[on.id].members if c.members[m].name == name && c.members[m].extends > 0 && fits(c.members[m], count)], false, depth)
+            if !list.is_empty() { return list }
+        }
+    }
+    let (list, off) = c.closest(file, call, c.extending(file, on, said, name, count), true, depth)
+    if off < least { list } else { near }
+}
+
+/// Those of `list` that suit the arguments of `call` best, and how many arguments do not suit them.
+/// `on_it` says the call is made on what an extension method extends.
+priv fn Cs.closest(c: Cs, file: u64, call: u64, list: Vec<u64>, on_it: bool, depth: u64) -> (Vec<u64>, u64) {
+    let out: Vec<u64> = []
+    let least = ANY
+    for m in list {
+        let off = c.misfits(file, call, m, if on_it && c.members[m].extends == 1 { 1 } else { 0 }, depth)
+        if off < least { out.clear(); least = off }
+        if off == least { out.push(m) }
+    }
+    (out, least)
+}
+
+/// How many arguments of `call` member `m` cannot take, the first of them going to parameter `skip`.
+priv fn Cs.misfits(c: Cs, file: u64, call: u64, m: u64, skip: u64, depth: u64) -> u64 {
+    let e = c.members[m]
+    if e.params == 0 { return 0 }
+    let f = c.files[file]
+    let g = c.files[e.at.file]
+    let k = c.k
+    let slots = [p for p in g.tree.children(e.params) if g.kind(p) == k.parameter]
+    let args = f.args(call)
+    // the element type of `params X[] rest`, which stands loose in the list
+    let rest: u64 = 0
+    let loose = false
+    for p in g.tree.children(e.params) {
+        if g.said(p) == "params" { loose = true } else if loose && g.kind(p) == k.array { rest = g.tree.field(p, k.f_type) ?? 0; loose = false }
+    }
+    let off: u64 = 0
+    // `Make<T>()` and `Make()` are two methods; without type arguments a T must come from a parameter
+    let what = f.tree.field(call, k.f_function) ?? 0
+    if what != 0 && (f.kind(what) == k.member || f.kind(what) == k.binding) { what = f.tree.field(what, k.f_name) ?? what }
+    let blanks = g.blanks(e.at.node)
+    if f.kind(what) == k.generic { if f.type_args(what).len() != blanks.len() { off += 1 } } else if what != 0 {
+        let said = g.said(e.params)
+        if !blanks.is_empty() && !blanks.any({ b => said.contains(b) }) { off += 1 }
+    }
+    for i in 0..args.len() {
+        let at = i + skip
+        if f.tree.field(args[i], k.f_name) is .Some(label) {
+            let said = f.said(label)
+            at = slots.len()
+            for s in 0..slots.len() { if g.tree.field(slots[s], k.f_name) is .Some(n) { if g.said(n) == said { at = s } } }
+            if at == slots.len() { off += 1 }
+        }
+        let type_ = if at < slots.len() { g.tree.field(slots[at], k.f_type) ?? continue } else { rest }
+        if type_ == 0 { continue }
+        if g.kind(type_) == k.nullable { type_ = g.tree.field(type_, k.f_type) ?? type_ }
+        let parts = f.tree.children(args[i])
+        if parts.is_empty() { continue }
+        if !c.accepts(Place { file: e.at.file, node: type_ }, e.owner, file, parts[parts.len() - 1], depth) { off += 1 }
+    }
+    off
+}
+
+/// The names between the angle brackets of the declaration at `n`.
+priv fn CsFile.blanks(f: CsFile, n: u64) -> Vec<str> {
+    let at = f.tree.field(n, f.tree.k.f_name) ?? return []
+    for m in f.tree.children(n) {
+        if f.tree.nodes[m].start == f.tree.nodes[at].end && f.said(m).starts_with("<") {
+            let said = f.said(m)
+            let inside: str = said[1..said.len() - 1].clone()
+            return [bare(x) for x in inside.split(",")]
+        }
+    }
+    []
+}
+
+/// Whether type parameters are written like `name`: `T`, `TValue`.
+priv fn is_blank(name: str) -> bool { name == "T" || name.len() > 1 && name.starts_with("T") && name[1..2] == std.text.upper(name[1..2]) }
+
+priv fn Cs.is_contract(c: Cs, id: u64) -> bool { id != NONE && c.types[id].contract }
+
+/// Whether a parameter of the type at `to` can take the expression `value` of `file`; when in doubt, yes.
+priv fn Cs.accepts(c: Cs, to: Place, owner: u64, file: u64, value: u64, depth: u64) -> bool {
+    let f = c.files[file]
+    let g = c.files[to.file]
+    let k = c.k
+    let want = g.kind(to.node)
+    let given = f.kind(value)
+    let said = g.said(to.node)
+    let head = if want == k.generic { g.said(to.node + 1) } else { said.clone() }
+    let is_call = head == "Func" || head == "Action"
+    let blank = want == k.identifier && is_blank(said)
+    if given == k.lambda {
+        if blank || want == k.built_in || want == k.array { return false }
+        let count: u64 = 1
+        if f.tree.field(value, k.f_parameters) is .Some(list) { if f.kind(list) == k.parameters { count = [p for p in f.tree.children(list) if f.kind(p) == k.parameter].len() } }
+        if is_call { return (if want == k.generic { g.type_args(to.node).len() } else { 0 }) == count + (if head == "Func" { 1 } else { 0 }) }
+        let id = c.shape(to, owner).id
+        return id == NONE || c.files[c.types[id].parts[0].file].kind(c.types[id].parts[0].node) == k.delegate_
+    }
+    let quoted = k.quotes.any({ q => q == given })
+    if quoted || given == k.number || given == k.truth {
+        if want == k.built_in { return said == "object" || quoted && said == "string" || given == k.truth && said == "bool" || given == k.number && said != "string" && said != "bool" }
+        return !is_call && want != k.array && (want != k.generic || quoted && head == "ReadOnlySpan" || c.shape(to, owner).id != NONE) && !c.is_contract(c.shape(to, owner).id)
+    }
+    if depth > 6 { return true }
+    let s = c.type_of(file, value, depth + 8)
+    if s.rough { return true }
+    if s.id == NONE {
+        if s.at.node == 0 { return true }
+        let h = c.files[s.at.file]
+        if h.kind(s.at.node) != k.built_in { return true }
+        let is = h.said(s.at.node)
+        if want != k.built_in { return !is_call }
+        return is == said || said == "object" || ![is, said].any({ x => x == "string" || x == "bool" || x == "object" })
+    }
+    let id = c.shape(to, owner).id
+    let line: Vec<u64> = [s.id]
+    line.append_move(c.ancestors(s.id))
+    if id != NONE { return line.contains(id) }
+    if blank || said == "object" { return true }
+    if want == k.built_in || want == k.array || is_call { return false }
+    // an outside interface: any base we do not know might be it
+    line.any({ x => c.types[x].bases.any({ b => c.shape(b, c.types[x].outer).id == NONE }) })
+}
+
+/// The receiver of `a?.b` where `i` is the `.b`.
+priv fn CsFile.bound_to(f: CsFile, i: u64) -> u64 {
+    let below = i
+    let at = f.up(i)
+    while at != 0 {
+        if f.kind(at) == f.tree.k.conditional && f.tree.nodes[below].field != f.tree.k.f_condition { return f.tree.field(at, f.tree.k.f_condition) ?? 0 }
+        below = at
+        at = f.up(at)
+    }
+    0
+}
+
+/// What expression `i` is called: the last name in it, before any arguments.
+priv fn CsFile.last_name(f: CsFile, i: u64) -> str {
+    let k = f.tree.k
+    let kind = f.kind(i)
+    if i == 0 { return "" }
+    if kind == k.identifier { return f.said(i) }
+    if kind == k.generic { return f.said(i + 1) }
+    if kind == k.member || kind == k.binding { return f.last_name(f.tree.field(i, k.f_name) ?? 0) }
+    if kind == k.call { return f.last_name(f.tree.field(i, k.f_function) ?? 0) }
+    if kind == k.conditional { let last: u64 = 0; for m in f.tree.children(i) { if f.tree.nodes[m].leaf == 0 { last = m } }; return f.last_name(last) }
+    ""
+}
+
+priv fn Cs.callee(c: Cs, file: u64, call: u64, depth: u64) -> Callee {
+    let f = c.files[file]
+    let k = c.k
+    let empty = Callee { on: nowhere(), members: [], name: 0 }
+    let what = f.tree.field(call, k.f_function) ?? return move empty
+    let kind = f.kind(what)
+    if kind == k.member || kind == k.binding {
+        let name = f.tree.field(what, k.f_name) ?? return move empty
+        let word = f.said(if f.kind(name) == k.generic { name + 1 } else { name })
+        let at = if kind == k.member { f.tree.field(what, k.f_expression) ?? 0 } else { f.bound_to(what) }
+        let on = c.type_of(file, at, depth + 1)
+        return Callee { on, members: c.invoked(file, call, on, f.last_name(at), word, depth), name }
+    }
+    if kind == k.identifier || kind == k.generic {
+        let word = f.said(if kind == k.generic { what + 1 } else { what })
+        return Callee { on: nowhere(), members: c.closest(file, call, c.simple(file, what, word, f.args(call).len()), false, depth).0, name: what }
+    }
+    move empty
+}
+
+/// The members a bare `name` at `i` can mean: of the types around it, then of `using static`.
+priv fn Cs.simple(c: Cs, file: u64, i: u64, name: str, count: u64) -> Vec<u64> {
+    let e = c.files[file].type_at(i)
+    while e != NONE {
+        let found = c.lookup(e, name, count)
+        if found.is_empty() { found = [m for m in c.types[e].members if c.members[m].name == name && c.members[m].extends > 0 && fits(c.members[m], count)] }
+        if !found.is_empty() { return found }
+        e = c.types[e].outer
+    }
+    for s in c.files[file].statics {
+        let cut = std.text.rfind(s, ".") ?? continue
+        let t = c.find_type(file, NONE, s[cut + 1..s.len()].clone(), 0, s[0..cut].clone())
+        if t == NONE { continue }
+        let found = [m for m in c.types[t].members if c.members[m].name == name && fits(c.members[m], count)]
+        if !found.is_empty() { return found }
+    }
+    []
+}
+
+const DEEP: u64 = 24
+
+/// What expression `i` is, as far as this repository's syntax tells.
+priv fn Cs.type_of(c: Cs, file: u64, i: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let k = c.k
+    if i == 0 || depth > DEEP { return nowhere() }
+    let kind = f.kind(i)
+    let around = f.type_at(i)
+    if kind == k.identifier {
+        let name = f.said(i)
+        if c.variable(file, i, name, depth) is .Some(s) { return s }
+        let found = c.simple(file, i, name, ANY)
+        if !found.is_empty() {
+            let s = c.result_of(found[0], nowhere())
+            // `Color Color`: the name of a property is often that of its type
+            if s.id != NONE || s.at.node != 0 { return s }
+        }
+        return Shape { id: c.shape(Place { file, node: i }, around).id, at: Place { file: 0, node: 0 } }
+    }
+    if kind == k.generic || kind == k.qualified || kind == k.alias_qualified { return c.shape(Place { file, node: i }, around) }
+    if kind == k.member || kind == k.binding {
+        let name = f.tree.field(i, k.f_name) ?? return nowhere()
+        let word = f.said(if f.kind(name) == k.generic { name + 1 } else { name })
+        let from = if kind == k.member { f.tree.field(i, k.f_expression) ?? 0 } else { f.bound_to(i) }
+        let on = c.type_of(file, from, depth + 1)
+        if on.id == NONE && on.at.node == 0 {
+            // `Some.Space.Type`
+            return if kind == k.member { Shape { id: c.find_type(file, around, word, 0, bare(f.said(from))), at: Place { file: 0, node: 0 } } } else { nowhere() }
+        }
+        if on.id == NONE { return c.through(on).roughly() }
+        let found = c.lookup(on.id, word, ANY)
+        if !found.is_empty() { return c.result_of(found[0], on) }
+        let nested = c.find_type(file, on.id, word, 0, "")
+        if nested != NONE && c.types[nested].outer == on.id { return Shape { id: nested, at: Place { file: 0, node: 0 } } }
+        return on.roughly()
+    }
+    if kind == k.call {
+        let callee = c.callee(file, i, depth)
+        // `Get<Foo>()` most often gives a Foo
+        let given = if callee.name != 0 && f.kind(callee.name) == k.generic { f.type_args(callee.name) } else { Vec.new<u64>() }
+        if !callee.members.is_empty() {
+            let s = c.result_of(callee.members[0], callee.on)
+            if s.id == NONE && !given.is_empty() && f.kind(callee.name) == k.generic && c.files[s.at.file].kind(s.at.node) == k.identifier { return c.shape(Place { file, node: given[given.len() - 1] }, around) }
+            return s
+        }
+        if !given.is_empty() { return c.shape(Place { file, node: given[given.len() - 1] }, around) }
+        return (if callee.on.id == NONE { c.through(callee.on) } else { callee.on }).roughly()
+    }
+    if kind == k.create || kind == k.cast { return c.shape(Place { file, node: f.tree.field(i, k.f_type) ?? return nowhere() }, around) }
+    if kind == k.create_implicit { return c.wanted(file, i, depth + 1) }
+    if kind == k.as_type { return c.shape(Place { file, node: f.tree.field(i, k.f_right) ?? return nowhere() }, around) }
+    if kind == k.element {
+        let on = c.type_of(file, f.tree.field(i, k.f_expression) ?? return nowhere(), depth + 1)
+        return c.inner(on)
+    }
+    if kind == k.choice { return c.type_of(file, f.tree.field(i, k.f_consequence) ?? return nowhere(), depth + 1) }
+    if kind == k.awaited {
+        for m in f.tree.children(i) { if f.tree.nodes[m].leaf == 0 || f.kind(m) == k.identifier {
+            let s = c.type_of(file, m, depth + 1)
+            return if s.id == NONE && s.at.node != 0 { c.through(s) } else { s }
+        } }
+        return nowhere()
+    }
+    if kind == k.conditional {
+        let last: u64 = 0
+        for m in f.tree.children(i) { if f.tree.nodes[m].leaf == 0 { last = m } }
+        return c.type_of(file, last, depth + 1)
+    }
+    if kind == k.with_new || k.passing.any({ p => p == kind }) {
+        for m in f.tree.children(i) { if f.tree.nodes[m].leaf == 0 || f.kind(m) == k.identifier { return c.type_of(file, m, depth + 1) } }
+        return nowhere()
+    }
+    if f.tree.nodes[i].leaf == 1 {
+        let word = f.said(i)
+        if word == "this" { return Shape { id: around, at: Place { file: 0, node: 0 } } }
+        if word == "base" && around != NONE { let up = c.ancestors(around); if !up.is_empty() { return Shape { id: up[0], at: Place { file: 0, node: 0 } } } }
+    }
+    nowhere()
+}
+
+/// What an outside type hands on: `Task<Foo>`, `IOptions<Foo>` and `List<Foo>` lead to Foo.
+priv fn Cs.through(c: Cs, s: Shape) -> Shape {
+    let in_ = c.inner(s)
+    if in_.id != NONE || in_.at.node != 0 && c.files[in_.at.file].kind(in_.at.node) == c.k.generic { in_ } else { s }
+}
+
+/// The type a bare `new()` or `{ .. }` at `i` takes from what it is given to.
+priv fn Cs.wanted(c: Cs, file: u64, i: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let k = c.k
+    if depth > DEEP { return nowhere() }
+    let p = f.up(i)
+    let kind = f.kind(p)
+    let around = f.type_at(i)
+    if kind == k.declarator { return c.shape(Place { file, node: f.tree.field(f.up(p), k.f_type) ?? return nowhere() }, around) }
+    if kind == k.property { return c.shape(Place { file, node: f.tree.field(p, k.f_type) ?? return nowhere() }, around) }
+    if kind == k.assignment { return c.assigned(file, f.tree.field(p, k.f_left) ?? return nowhere(), depth + 1) }
+    nowhere()
+}
+
+/// The type of an assignment's left side, which inside `new Foo { .. }` belongs to Foo.
+priv fn Cs.assigned(c: Cs, file: u64, left: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let on = c.initialized(file, left, depth)
+    if on.id == NONE { return c.type_of(file, left, depth) }
+    let found = c.lookup(on.id, f.said(left), ANY)
+    if found.is_empty() { nowhere() } else { c.result_of(found[0], on) }
+}
+
+/// The type being filled in where `name = ..` stands in an initializer; nowhere if it does not.
+priv fn Cs.initialized(c: Cs, file: u64, name: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let k = c.k
+    if depth > DEEP { return nowhere() }
+    let p = f.up(name)
+    if f.kind(p) == k.with_part { return c.type_of(file, f.up(p), depth + 1) }
+    if f.kind(p) != k.assignment || f.kind(f.up(p)) != k.initializer { return nowhere() }
+    let made = f.up(f.up(p))
+    if f.kind(made) == k.create || f.kind(made) == k.create_implicit { return c.type_of(file, made, depth + 1) }
+    // `Parent = { name = .. }`
+    if f.kind(made) == k.assignment { c.assigned(file, f.tree.field(made, k.f_left) ?? return nowhere(), depth + 1) } else { nowhere() }
+}
+
+/// The local, parameter or primary constructor parameter `name` means at `i`, if it means one.
+priv fn Cs.variable(c: Cs, file: u64, i: u64, name: str, depth: u64) -> Option<Shape> {
+    let f = c.files[file]
+    let k = c.k
+    let m = f.member_at(i)
+    let from: u64 = if m == NONE { 0 } else { c.members[m].at.node }
+    // at the top of a file only its own statements count
+    let word = std.bytes.of_str(name)
+    let best: u64 = 0
+    for d in from..f.end(from) {
+        let n = f.tree.nodes[d]
+        if n.end - n.start != word.len().to_u32() || n.leaf == 0 { continue }
+        let up = f.up(d)
+        let is_var = n.kind == k.implicit_parameter || n.field == k.f_name && (f.kind(up) == k.parameter || f.kind(up) == k.declarator && up != from || f.kind(up) == k.out_name || k.typed_names.any({ t => t == f.kind(up) })) || n.field == k.f_left && f.kind(up) == k.foreach
+        if !is_var || m == NONE && f.member_at(d) != NONE { continue }
+        if !std.bytes.eq(f.tree.text[n.start.to_u64()..n.end.to_u64()], word) { continue }
+        if best == 0 || d <= i { best = d }
+    }
+    if best != 0 { return .Some(c.variable_type(file, best, depth + 1)) }
+    // `class Foo(IBar bar)`
+    let e = f.type_at(i)
+    while e != NONE {
+        for part in c.types[e].parts {
+            let g = c.files[part.file]
+            for list in g.tree.children(part.node) {
+                if g.kind(list) != k.parameters { continue }
+                for p in g.tree.children(list) {
+                    if g.kind(p) != k.parameter { continue }
+                    if g.said(g.tree.field(p, k.f_name) ?? continue) == name { return .Some(c.shape(Place { file: part.file, node: g.tree.field(p, k.f_type) ?? 0 }, e)) }
+                }
+            }
+        }
+        e = c.types[e].outer
+    }
+    .None
+}
+
+priv fn Cs.variable_type(c: Cs, file: u64, d: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let k = c.k
+    if depth > DEEP { return nowhere() }
+    let around = f.type_at(d)
+    if f.kind(d) == k.implicit_parameter { return c.lambda_type(file, f.up(d), 0, depth) }
+    let p = f.up(d)
+    if f.kind(p) == k.declarator {
+        let type_ = f.tree.field(f.up(p), k.f_type) ?? return nowhere()
+        if f.kind(type_) != k.implicit_type { return c.shape(Place { file, node: type_ }, around) }
+        let value: u64 = 0
+        for m in f.tree.children(p) { if m != d && (f.tree.nodes[m].leaf == 0 || f.kind(m) == k.identifier || f.said(m) == "this") { value = m } }
+        return c.type_of(file, value, depth + 1)
+    }
+    let type_ = f.tree.field(p, k.f_type)
+    if type_ is .Some(t) { if f.kind(t) != k.implicit_type { return c.shape(Place { file, node: t }, around) } }
+    if f.kind(p) == k.foreach { return c.inner(c.type_of(file, f.tree.field(p, k.f_right) ?? return nowhere(), depth + 1)) }
+    if f.kind(p) == k.out_name {
+        // `map.TryGetValue(key, out var value)`
+        let call = f.up(f.up(f.up(p)))
+        return if f.kind(call) == k.call { c.inner(c.callee(file, call, depth + 1).on) } else { nowhere() }
+    }
+    if f.kind(p) == k.parameter {
+        let list = f.up(p)
+        if f.kind(f.up(list)) != k.lambda { return nowhere() }
+        let nth: u64 = 0
+        for q in f.tree.children(list) { if q == p { break }; if f.kind(q) == k.parameter { nth += 1 } }
+        return c.lambda_type(file, f.up(list), nth, depth)
+    }
+    nowhere()
+}
+
+/// What parameter `nth` of a lambda is, from the method it is given to.
+priv fn Cs.lambda_type(c: Cs, file: u64, lambda: u64, nth: u64, depth: u64) -> Shape {
+    let f = c.files[file]
+    let k = c.k
+    let arg = f.up(lambda)
+    if f.kind(arg) != k.argument { return nowhere() }
+    let list = f.up(arg)
+    let call = f.up(list)
+    if f.kind(call) != k.call { return nowhere() }
+    let at: u64 = 0
+    for a in f.tree.children(list) { if a == arg { break }; if f.kind(a) == k.argument { at += 1 } }
+    let callee = c.callee(file, call, depth + 1)
+    for m in callee.members {
+        let e = c.members[m]
+        if e.params == 0 { continue }
+        let g = c.files[e.at.file]
+        let slots = [p for p in g.tree.children(e.params) if g.kind(p) == k.parameter]
+        let slot = at + (if e.extends == 1 && callee.on.id != NONE || e.extends == 1 && f.kind(f.up(callee.name)) != k.call { 1u64 } else { 0u64 })
+        if slot >= slots.len() { continue }
+        let t = g.tree.field(slots[slot], k.f_type) ?? continue
+        if g.kind(t) == k.nullable { t = g.tree.field(t, k.f_type) ?? t }
+        if g.kind(t) != k.generic { continue }
+        let args = g.type_args(t)
+        if nth >= args.len() { continue }
+        let s = c.shape(Place { file: e.at.file, node: args[nth] }, e.owner)
+        if s.id != NONE { return s }
+    }
+    // LINQ and its like pass on what the receiver holds
+    if callee.on.id == NONE { c.through(callee.on) } else { callee.on }
+}
+
+// What a change touches, and who uses it
+
+pub struct CsTouched { types: Set<u64>, members: Set<u64> }
+
+/// The types and members `edits` of file `path` fall in, comments aside.
+pub fn Cs.touch(c: Cs, path: str, edits: Vec<Edit>, mut out: CsTouched) {
+    let file = NONE
+    for i in 0..c.files.len() { if c.files[i].path == path { file = i } }
+    if file == NONE { return }
+    let f = c.files[file]
+    let code: Vec<bool> = Vec.filled(f.tree.nodes[0].last_line.to_u64() + 2, false)
+    for n in f.tree.nodes { if n.leaf == 1 && n.kind != c.k.comment && n.end > n.start { for l in n.line.to_u64()..n.last_line.to_u64() + 1 { code[l] = true } } }
+    for e in edits {
+        if e.line >= code.len() || !e.gap && !code[e.line] { continue }
+        let hit = false
+        for (n, id) in f.members {
+            // a field's line holds its type and modifiers too
+            let whole = if f.kind(n) == c.k.declarator { f.up(f.up(n)) } else { n }
+            let from = f.line(if f.kind(n) == c.k.declarator && c.siblings(f, n) > 1 { n } else { whole })
+            let to = f.tree.nodes[n].last_line.to_u64()
+            if from <= e.line && (if e.gap { e.line < to } else { e.line <= to }) { let _ = out.members.insert(id); hit = true }
+        }
+        if hit || e.gap { continue }
+        let inner = NONE
+        let body: u64 = 0
+        for (n, id) in f.types { if f.line(n) <= e.line && e.line <= f.tree.nodes[n].last_line.to_u64() { inner = id; body = if f.tree.field(n, c.k.f_body) is .Some(b) { f.line(b) } else { ANY * 1_000_000 } } }
+        // the head of a type: its name, bases and attributes
+        if inner != NONE && e.line <= body { let _ = out.types.insert(inner) }
+    }
+}
+
+priv fn Cs.siblings(c: Cs, f: CsFile, n: u64) -> u64 { [m for m in f.tree.children(f.up(n)) if f.kind(m) == c.k.declarator].len() }
+
+/// Adds what leans on touched private members of the same type, and the interface or base member a
+/// touched one stands behind when nothing else does.
+pub fn Cs.widen(c: Cs, mut t: CsTouched) {
+    let due = [m for m in t.members.items() if c.members[m].hidden && c.members[m].name != ".ctor"]
+    while !due.is_empty() {
+        let m = due.pop() ?? break
+        let name = c.members[m].name.clone()
+        for other in c.types[c.members[m].owner].members {
+            if t.members.contains(other) { continue }
+            let o = c.members[other]
+            let f = c.files[o.at.file]
+            let uses = false
+            for i in o.at.node..f.end(o.at.node) { if f.kind(i) == c.k.identifier && f.said(i) == name { uses = true; break } }
+            if !uses { continue }
+            let _ = t.members.insert(other)
+            if o.hidden && o.name != ".ctor" { due.push(other) }
+        }
+    }
+    for m in t.members.items() {
+        let e = c.members[m]
+        if e.hidden || e.name == ".ctor" { continue }
+        for a in c.ancestors(e.owner) {
+            for d in c.types[a].members {
+                if c.members[d].name != e.name || c.members[d].least > e.most || e.least > c.members[d].most { continue }
+                let others: u64 = 0
+                for x in 0..c.types.len() {
+                    if x == e.owner || x == a || is_test(c.files[c.types[x].parts[0].file].path) { continue }
+                    if c.types[x].members.any({ q => c.members[q].name == e.name }) && c.ancestors(x).any({ q => q == a }) { others += 1; break }
+                }
+                if others == 0 { let _ = t.members.insert(d) }
+            }
+        }
+    }
+}
+
+/// The words a file must hold one of to use anything touched.
+pub fn Cs.words(c: Cs, t: CsTouched) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for id in t.types.items_view() { add_type_word(mut out, c.types[id].name) }
+    for m in t.members.items_view() { if c.members[m].name == ".ctor" { add_type_word(mut out, c.types[c.members[m].owner].name) } else { let _ = out.insert(c.members[m].name.clone()) } }
+    out
+}
+
+priv fn add_type_word(mut s: Set<str>, name: str) {
+    let _ = s.insert(name.clone())
+    if name.ends_with("Attribute") && name.len() > 9 { let _ = s.insert(name[0..name.len() - 9].clone()) }
+}
+
+/// What file `file` uses of `t`: each use's name and line.
+pub fn Cs.uses(c: Cs, file: u64, t: CsTouched, words: Set<str>) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let f = c.files[file]
+    let k = c.k
+    for i in 0..f.tree.nodes.len() {
+        let kind = f.kind(i)
+        if kind == k.create_implicit {
+            let s = c.wanted(file, i, 0)
+            if s.id != NONE { for name in c.pick(t, c.made(file, i, s.id)) { out.push((name.clone(), f.line(i))) } }
+            continue
+        }
+        if kind != k.identifier { continue }
+        let n = f.tree.nodes[i]
+        if !words.contains_bytes(f.tree.text[n.start.to_u64()..n.end.to_u64()]) { continue }
+        for name in c.means(file, i, t) { out.push((name.clone(), f.line(i))) }
+    }
+    out
+}
+
+priv fn Cs.shown(c: Cs, m: u64) -> str {
+    let e = c.members[m]
+    if e.name == ".ctor" { "new ${c.types[e.owner].name}" } else { "${c.types[e.owner].name}.${e.name}" }
+}
+
+/// The touched things, each as `path:line name`.
+pub fn Cs.told(c: Cs, t: CsTouched) -> Vec<str> {
+    let out = [for_type(c, id) for id in t.types.items_view()]
+    for m in t.members.items_view() { let at = c.members[m].at; out.push("${c.files[at.file].path}:${c.files[at.file].line(at.node)} ${c.shown(m)}") }
+    out.sort()
+    out
+}
+
+priv fn for_type(c: Cs, id: u64) -> str {
+    let at = c.types[id].parts[0]
+    "${c.files[at.file].path}:${c.files[at.file].line(at.node)} ${c.types[id].name}"
+}
+
+/// The first of `list` that is touched.
+priv fn Cs.pick(c: Cs, t: CsTouched, list: Vec<u64>) -> Vec<str> {
+    for m in list { if t.members.contains(m) { return [c.shown(m)] } }
+    []
+}
+
+/// The touched things identifier `i` means.
+priv fn Cs.means(c: Cs, file: u64, i: u64, t: CsTouched) -> Vec<str> {
+    let f = c.files[file]
+    let k = c.k
+    let word = f.said(i)
+    let n = i
+    let p = f.up(i)
+    let arity: u64 = 0
+    if f.kind(p) == k.generic { n = p; arity = f.type_args(p).len(); p = f.up(p) }
+    let field = f.tree.nodes[n].field
+    let kind = f.kind(p)
+    // a declaration uses the base or interface member it stands in for
+    if field == k.f_name && (kind == k.method || kind == k.property || kind == k.event || kind == k.declarator && f.kind(f.up(f.up(p))) == k.event_field) {
+        let m = f.member_at(i)
+        if m == NONE || c.members[m].name != word { return [] }
+        for a in c.ancestors(c.members[m].owner) { for d in c.types[a].members { if c.members[d].name == word && t.members.contains(d) && c.members[d].least <= c.members[m].most && c.members[m].least <= c.members[d].most { return [c.shown(d)] } } }
+        return []
+    }
+    if (kind == k.member || kind == k.binding) && field == k.f_name {
+        let call = if f.kind(f.up(p)) == k.call && f.tree.nodes[p].field == k.f_function { f.up(p) } else { 0 }
+        let count = if call == 0 { ANY } else { f.args(call).len() }
+        let at = if kind == k.member { f.tree.field(p, k.f_expression) ?? 0 } else { f.bound_to(p) }
+        let on = c.type_of(file, at, 0)
+        if on.id != NONE {
+            let found = if call == 0 { c.lookup(on.id, word, ANY) } else { c.invoked(file, call, on, f.last_name(at), word, 0) }
+            if found.is_empty() { found = c.extending(file, on, f.last_name(at), word, count) }
+            // `Outer.Inner`
+            if found.is_empty() { return c.as_type(file, c.find_type(file, on.id, word, arity, ""), n, t) }
+            return c.pick(t, found)
+        }
+        let found = if call == 0 { c.extending(file, on, f.last_name(at), word, ANY) } else { c.invoked(file, call, on, f.last_name(at), word, 0) }
+        if !found.is_empty() { return c.pick(t, found) }
+        if on.at.node != 0 { return [] }
+        if kind == k.member {
+            let whole = c.find_type(file, f.type_at(i), word, arity, bare(f.said(f.tree.field(p, k.f_expression) ?? 0)))
+            if whole != NONE { return c.as_type(file, whole, n, t) }
+        }
+        return c.guess(file, word, count, t)
+    }
+    if field == k.f_name && (kind == k.parameter || kind == k.declarator || kind == k.argument || kind == k.out_name || k.typed_names.any({ x => x == kind }) || k.types.any({ x => x == kind }) || kind == k.constructor || kind == k.enum_member || kind == k.using_line) { return [] }
+    if kind == k.subpattern || kind == k.properties {
+        let up = p
+        while up != 0 && f.kind(up) != k.recursive { up = f.up(up) }
+        let on = if f.tree.field(up, k.f_type) is .Some(at) { c.shape(Place { file, node: at }, f.type_at(i)) } else { nowhere() }
+        return if on.id == NONE { c.guess(file, word, ANY, t) } else { c.pick(t, c.lookup(on.id, word, ANY)) }
+    }
+    let on = c.initialized(file, n, 0)
+    if on.id != NONE { return c.pick(t, c.lookup(on.id, word, ANY)) }
+    let as_expression = kind != k.create && kind != k.cast && kind != k.base_list && kind != k.type_args && kind != k.qualified && field != k.f_type && field != k.f_returns
+    if as_expression && kind != k.attribute {
+        if c.variable(file, i, word, 0).is_some() { return [] }
+        let called = kind == k.call && field == k.f_function
+        let found = c.simple(file, i, word, if called { f.args(p).len() } else { ANY })
+        if called { found = c.closest(file, p, found, false, 0).0 }
+        if !found.is_empty() { return c.pick(t, found) }
+    }
+    let around = f.type_at(i)
+    if kind == k.base_list && around != NONE { around = c.types[around].outer }
+    let before = if kind == k.qualified { if f.tree.field(p, k.f_qualifier) is .Some(q) { if q == n { "" } else { bare(f.said(q)) } } else { "" } } else { "" }
+    let id = c.shape(Place { file, node: n }, around).id
+    if !before.is_empty() { id = c.find_type(file, around, word, arity, before) }
+    if id == NONE && kind == k.attribute { id = c.find_type(file, around, "${word}Attribute", arity, "") }
+    c.as_type(file, id, n, t)
+}
+
+/// A mention of type `id` at `n`: of the type itself, or of a constructor it calls.
+priv fn Cs.as_type(c: Cs, file: u64, id: u64, n: u64, t: CsTouched) -> Vec<str> {
+    if id == NONE { return [] }
+    if t.types.contains(id) { return [c.types[id].name.clone()] }
+    let f = c.files[file]
+    let k = c.k
+    let p = f.up(n)
+    while f.kind(p) == k.qualified || f.kind(p) == k.base_call { p = f.up(p) }
+    if f.kind(p) != k.create && f.kind(p) != k.base_list && f.kind(p) != k.attribute { return [] }
+    if f.kind(p) == k.create { return c.pick(t, c.made(file, p, id)) }
+    c.pick(t, [m for m in c.types[id].members if c.members[m].name == ".ctor"])
+}
+
+/// The constructors of type `id` that `new` at `call` can mean.
+priv fn Cs.made(c: Cs, file: u64, call: u64, id: u64) -> Vec<u64> {
+    let count = c.files[file].args(call).len()
+    c.closest(file, call, [m for m in c.types[id].members if c.members[m].name == ".ctor" && fits(c.members[m], count)], false, 0).0
+}
+
+/// For a receiver nothing is known of: the touched member `word`, if the file names its type and no
+/// other type here has a member of that name.
+priv fn Cs.guess(c: Cs, file: u64, word: str, count: u64, t: CsTouched) -> Vec<str> {
+    let f = c.files[file]
+    for m in t.members.items_view() {
+        let e = c.members[m]
+        if e.name != word || e.extends > 0 || !fits(e, count) { continue }
+        if std.bytes.find(f.tree.text, 0, f.tree.text.len(), std.bytes.of_str(c.types[e.owner].name)) == f.tree.text.len() || c.sees(file, c.types[e.owner].scope) == 0 { continue }
+        let family = c.ancestors(e.owner)
+        family.push(e.owner)
+        let other = false
+        for x in 0..c.members.len() { if c.members[x].name == word && !family.any({ a => a == c.members[x].owner }) && !c.ancestors(c.members[x].owner).any({ a => family.any({ b => a == b }) }) { other = true; break } }
+        if !other { return [c.shown(m)] }
+    }
+    []
+}
+
+priv fn cs_of(files: [(str, str)]) -> Cs needs { TreeSitter } {
+    let c = Cs.new()
+    for (path, text) in files { c.add(path, std.bytes.of_str(text)) }
+    c
+}
+
+/// What the second file uses once line `line` of the first is edited.
+priv fn used(first: str, line: u64, second: str) -> Vec<(str, u64)> needs { TreeSitter } {
+    let c = cs_of([("a.cs", first.clone()), ("b.cs", second.clone())])
+    let t = CsTouched { types: Set.new(), members: Set.new() }
+    c.touch("a.cs", [Edit { line, gap: false }], mut t)
+    c.widen(mut t)
+    c.uses(1, t, c.words(t))
+}
+
+const CART: str = """
+namespace Shop;
+public interface ICart { int Total(int tax); }
+public class Cart : ICart {
+    public int Total(int tax) => Sum() + tax;
+    public int Total(string tax) => 1;
+    // a note
+    private int Sum() => 2;
+    public Item First { get; set; }
+    public Cart(int size) { }
+    public Cart(System.Action<Item> fill) { }
+}
+public class Item { public string Name; }
+public static class CartExtensions {
+    public static T Add<T>(this T on, Item i) where T : ICart => on;
+    public static int Count(this ICart on) => 0;
+    public static int Wait(this CancellationToken on) => 0;
+}
+[AttributeUsage(AttributeTargets.All)]
+public class MarkAttribute : System.Attribute { }
+"""
+
+test "a C# use is told by what the receiver is" {
+    provide { TreeSitter } {
+        // line 4 is Cart.Total(int), alone in standing behind ICart.Total
+        assert used(CART, 4, "using Shop;\nclass B { int F(Cart c) => c.Total(1); }") == [("Cart.Total", 2u64)].to_vec()
+        assert used(CART, 4, "using Shop;\nclass B { ICart c;\n int F() => this.c.Total(1); }") == [("ICart.Total", 3u64)].to_vec()
+        assert used(CART, 4, "using Shop;\nclass B { int F() { var c = new Cart(1).Add(null);\n return c.Total(1); } }") == [("Cart.Total", 3u64)].to_vec()
+        assert used(CART, 4, "using Shop;\nclass B { int F(List<Cart> all) => all.Where(x => x.Total(1) > 0).Count(); }") == [("Cart.Total", 2u64)].to_vec()
+        // the other overload, another type's member, and a namespace out of sight
+        assert used(CART, 4, "using Shop;\nclass B { int F(Cart c) => c.Total(\"x\"); }").is_empty()
+        assert used(CART, 4, "using Shop;\nclass Bill { public int Total(int t) => 0; }\nclass B { int F(Bill b, Cart c) => b.Total(1); }").is_empty()
+        assert used(CART, 4, "class B { int F(Cart c) => c.Total(1); }").is_empty()
+        assert used(CART, 4, "using Shop;\n// c.Total(1)\nclass B { string s = \"Total\"; }").is_empty()
+    }
+}
+
+test "a C# edit is felt where it matters" {
+    provide { TreeSitter } {
+        let calls = "using Shop;\nclass B { int F(Cart c) => c.Total(1); }"
+        // a private helper is felt through its callers, a comment not at all
+        assert used(CART, 7, calls) == [("Cart.Total", 2u64)].to_vec()
+        assert used(CART, 6, calls).is_empty()
+        assert used(CART, 8, "using Shop;\nclass B { object F() => new Cart(1) { First = null }; }") == [("Cart.First", 2u64)].to_vec()
+        assert used(CART, 8, "using Shop;\nclass B { bool F(object o) => o is Cart { First: null }; }") == [("Cart.First", 2u64)].to_vec()
+        assert used(CART, 8, "using Shop;\nclass B { object F(Cart c) => c?.First; }") == [("Cart.First", 2u64)].to_vec()
+    }
+}
+
+test "C# constructors, extensions and attributes count as uses" {
+    provide { TreeSitter } {
+        assert used(CART, 9, "using Shop;\nclass B { Cart a = new(3); }") == [("new Cart", 2u64)].to_vec()
+        assert used(CART, 9, "using Shop;\nclass B { object a = new Cart(i => { }); }").is_empty()
+        assert used(CART, 10, "using Shop;\nclass B { object a = new Cart(i => { }); }") == [("new Cart", 2u64)].to_vec()
+        assert used(CART, 15, "using Shop;\nclass B { int F(Cart c) => c.Count(); }") == [("CartExtensions.Count", 2u64)].to_vec()
+        assert used(CART, 15, "using Shop;\nclass B { int F(string c) => c.Count(); }").is_empty()
+        assert used(CART, 15, "using Shop;\nclass B { int F(Cart c) => CartExtensions.Count(c); }") == [("CartExtensions.Count", 2u64)].to_vec()
+        // of a receiver nobody knows, only the name can tell
+        assert used(CART, 16, "using Shop;\nclass B { int F() => Some.Token.Wait(); }").len() == 1
+        assert used(CART, 16, "using Shop;\nclass B { int F() => Some.Job().Wait(); }").is_empty()
+        assert used(CART, 19, "using Shop;\n[Mark] class B { }") == [("MarkAttribute", 2u64)].to_vec()
+    }
+}
+
+const GRID: str = """
+namespace Shop;
+public interface IPart { }
+public class Grid {
+    public Grid Add(params IPart[] parts) => this;
+}
+public class Table { }
+public static class GridExtensions {
+    public static Grid Add(this Grid on, params string[] parts) => on;
+}
+public static class TableExtensions {
+    public static Table Add(this Table on, params string[] parts) => on;
+    public static Table Wide(this Table on) => on;
+}
+"""
+
+test "C# overloads that take any number of arguments are told apart" {
+    provide { TreeSitter } {
+        assert used(GRID, 8, "using Shop;\nclass B { void F() { var g = new Grid(); g.Add(\"a\", \"b\"); } }") == [("GridExtensions.Add", 2u64)].to_vec()
+        assert used(GRID, 4, "using Shop;\nclass B { void F() { var g = new Grid(); g.Add(\"a\", \"b\"); } }").is_empty()
+        assert used(GRID, 8, "using Shop;\nclass B { void F() { var g = new Table().Wide(); g.Add(\"a\", \"b\"); } }").is_empty()
+    }
+}
+
+test "namespaces come from project files too" {
+    provide { TreeSitter } {
+        let c = Cs.new()
+        c.learn("src/App/App.csproj", "<Project><ItemGroup><Using Include=\"Shop\" /></ItemGroup></Project>")
+        c.add("src/Shop/Cart.cs", std.bytes.of_str(CART))
+        c.add("src/App/A.cs", std.bytes.of_str("class A { int F(Cart c) => c.Total(1); }"))
+        c.add("src/Else/B.cs", std.bytes.of_str("class B { int F(Cart c) => c.Total(1); }"))
+        // a `global using` counts in the whole project, wherever it stands
+        c.learn("src/Third/Third.csproj", "<Project />")
+        c.add("src/Third/Properties/Usings.cs", std.bytes.of_str("global using Shop;"))
+        c.add("src/Third/C.cs", std.bytes.of_str("class C { int F(Cart c) => c.Total(1); }"))
+        let t = CsTouched { types: Set.new(), members: Set.new() }
+        c.touch("src/Shop/Cart.cs", [Edit { line: 4, gap: false }], mut t)
+        assert c.uses(1, t, c.words(t)).len() == 1
+        assert c.uses(2, t, c.words(t)).is_empty()
+        assert c.uses(4, t, c.words(t)).len() == 1
+    }
+}
+
+test "the C# grammar knows every kind and field asked of it" {
+    provide { TreeSitter } {
+        assert !"${cs_kinds()}".contains(": 0")
+        assert !"${cs_kinds()}".contains(", 0")
+    }
+}

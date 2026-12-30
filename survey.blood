@@ -1,0 +1,180 @@
+namespace warmfront
+
+/// A piece of the repository an agent places as one: a file, or a folder taken whole.
+pub struct Unit { pub path: str, pub files: u64, pub lines: u64 }
+
+/// Below this many files a flat folder is listed name by name.
+const FLAT: u64 = 24
+
+/// Files that share a first word ("cart-total.ts", "cart-row.ts") as one pattern ("cart-*").
+priv fn grouped(units: Vec<Unit>, dir: str) -> Vec<Unit> {
+    if units.len() <= FLAT { return units.clone() }
+    let stems = [stem_of(u.path, dir) for u in units]
+    let sharing: Map<str, u64> = Map.new()
+    for k in stems { sharing.insert(k.clone(), (sharing.lookup(k) ?? 0) + 1) }
+    let out: Vec<Unit> = []
+    let place: Map<str, u64> = Map.new()
+    for i in 0..units.len() {
+        if stems[i].is_empty() || (sharing.lookup(stems[i]) ?? 0) < 2 {
+            out.push(units[i].clone())
+        } else if place.lookup(stems[i]) is .Some(at) {
+            // a folder may sort into the middle of a group, so its two halves meet here
+            out[at].files += units[i].files
+            out[at].lines += units[i].lines
+        } else {
+            place.insert(stems[i].clone(), out.len())
+            out.push(Unit { path: "${stems[i]}*", files: units[i].files, lines: units[i].lines })
+        }
+    }
+    out
+}
+
+/// `dir` and the first word of the file in it, up to and with the separator, so that "git-" leaves
+/// "github.ts" alone. "" for a folder or a name of one word.
+priv fn stem_of(path: str, dir: str) -> str {
+    if path.ends_with("/") { return "" }
+    for i in dir.len()..path.len() {
+        let c = path.byte(i)
+        if c == '-' || c == '_' || c == '.' { return if i == dir.len() { "" } else { path[0..i + 1].clone() } }
+    }
+    ""
+}
+
+/// What opening `dir` shows: its files, and its folders whole.
+priv fn opened(files: [File], dir: str) -> Vec<Unit> {
+    let out: Vec<Unit> = []
+    for f in files {
+        if !f.path.starts_with(dir) { continue }
+        let rest: str = f.path[dir.len()..f.path.len()].clone()
+        let path = match (try rest.find("/")).ok() {
+            .Some(at) => "$dir${rest[0..at + 1]}",
+            .None => f.path.clone(),
+        }
+        let n = out.len()
+        if n > 0 && out[n - 1].path == path {
+            out[n - 1].files += 1
+            out[n - 1].lines += f.lines
+        } else {
+            out.push(Unit { path, files: 1, lines: f.lines })
+        }
+    }
+    grouped(out, dir)
+}
+
+/// The repository in at most `budget` units: starting from the top, the folder holding the most
+/// lines is opened again and again while there is room. Folders under 0.3% of the lines stay whole. `files` is sorted by path.
+pub fn units_of(files: Vec<File>, budget: u64) -> Vec<Unit> {
+    let units = opened(files, "")
+    let total: u64 = 0
+    for f in files { total += f.lines }
+    // folders whose contents would not fit
+    let shut: Set<str> = Set.new()
+    loop {
+        let pick: Option<u64> = .None
+        for i in 0..units.len() {
+            if !units[i].path.ends_with("/") || units[i].files <= 3 || units[i].lines * 300 < total || shut.contains(units[i].path) { continue }
+            if pick is .Some(p) && units[p].lines >= units[i].lines { continue }
+            pick = .Some(i)
+        }
+        let .Some(p) = pick else { return units }
+        let inside = opened(files, units[p].path)
+        if units.len() - 1 + inside.len() > budget {
+            let _ = shut.insert(units[p].path.clone())
+            continue
+        }
+        let next = units.slice(0, p)
+        next.append_move(move inside)
+        next.append_move(units.slice(p + 1, units.len()))
+        units = move next
+    }
+}
+
+/// The brief an agent draws the map from.
+pub fn brief(repo: str, units: Vec<Unit>, map_path: str) -> str {
+    let lines: u64 = 0
+    for u in units { lines += u.lines }
+    let s = """
+    # Draw the map of "$repo"
+
+    You are drawing the fixed map of this codebase: at most 20 named regions an engineer learns by
+    place and then sees under every pull request. It is drawn once and kept, so name what the code
+    does, not how it happens to be filed today.
+
+    Read enough of the code to know what each part is for: the README, the entry points, and a file
+    or two in any unit whose purpose its path does not give away.
+
+    Rules
+
+    - At most 20 regions in 3 to 6 layers, with at most 5 in a layer. If you have more, merge the
+      two smallest that belong together.
+    - Order the layers top to bottom from where work enters the system down to its foundations.
+      Tooling and docs go in the last one.
+    - Regions are drawn left to right in the order you list them. Put ones that use each other side
+      by side.
+    - Name a region for what it does ("Request routing", "Billing"), in 1 to 3 words and at most 24
+      characters. Never use a bare folder name. Give it a blurb of 3 to 8 words.
+    - Tests belong with the code they test, wherever they are kept. Only tests of the whole system
+      get a region of their own.
+    - A capability with its own screens and its own service may be two regions, one in each layer.
+      Otherwise keep it whole.
+    - Every file goes to one region. A path is a folder ("src/api/"), a file ("src/server.ts") or a
+      pattern ("src/cart-*", where * stops at a slash and ** does not). A pattern that matches a
+      folder takes everything in it. Where several paths cover a file, the one with the most
+      characters wins, not counting *, and on a tie the region listed first. So one region can hold a
+      folder and another a part of it.
+    - Prefer folders and patterns to single files, so tomorrow's files land in the right place too.
+    - The units below are a start, read from the last commit. Where one holds several capabilities,
+      list the folder and divide it.
+    - No region may hold more than 40% of the $lines lines. Lockfiles, snapshots and vendored files count as
+      one line each.
+    - Leave out "weight": sealing the map sets it.
+
+    Write $map_path in this shape:
+
+    {"version":1,"repo":"$repo",
+     "layers":[{"id":"intake","name":"Intake","blurb":"how work enters"}],
+     "regions":[{"id":"routing","name":"Request routing","blurb":"matches requests to handlers",
+                 "layer":"intake","paths":["src/router/","src/server.ts"]}]}
+
+    Then run `warmfront check` and fix what it reports until it says the map is good. Finish with
+    `warmfront seal`, which sets each region's size. The file is meant to be committed; leave that to
+    whoever asked you, unless they asked for it too.
+
+    Units (${units.len()})
+
+    """
+    for u in units {
+        s.push(if u.path.ends_with("/") || u.path.ends_with("*") { "${u.path}  (${u.files} files, ${u.lines} lines)\n" } else { "${u.path}  (${u.lines} lines)\n" })
+    }
+    s
+}
+
+test "a flat folder is listed by first word" {
+    let files: Vec<File> = []
+    for i in 10..30 { files.push(File { path: "lib/cart-$i.ts", lines: 9 }) }
+    for i in 10..30 { files.push(File { path: "lib/user.$i.ts", lines: 9 }) }
+    let units = units_of(files, 50)
+    assert units.len() == 2
+    assert units[0].path == "lib/cart-*"
+    assert units[1].files == 20
+}
+
+test "a folder in the middle does not split a group" {
+    let files: Vec<File> = [File { path: "lib/git-a.ts", lines: 9 }, File { path: "lib/git-hosts/x.ts", lines: 9 }]
+    for i in 10..40 { files.push(File { path: "lib/git-z$i.ts", lines: 9 }) }
+    files.push(File { path: "lib/github.ts", lines: 9 })
+    let units = units_of(files, 50)
+    assert [u.path.clone() for u in units] == ["lib/git-*", "lib/git-hosts/", "lib/github.ts"]
+    assert units[0].files == 31
+}
+
+test "big folders open, small ones stay whole" {
+    let files: Vec<File> = []
+    for i in 10..30 { files.push(File { path: "docs/p$i.md", lines: 1 }) }
+    for i in 10..30 { files.push(File { path: "src/f$i.ts", lines: 500 }) }
+    let units = units_of(files, 50)
+    assert units.len() == 21
+    assert units[0].path == "docs/"
+    assert units[0].files == 20
+    assert units_of(files, 5).len() == 2
+}

@@ -1,0 +1,28 @@
+# To release: set the version in package.blood, then push the matching tag, such as v0.1.0.
+name: release
+on:
+  push: { tags: ["v*.*.*"] }
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tag names the version
+        run: |
+          grep -qF "version: \"${GITHUB_REF_NAME#v}\"" package.blood
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: out, merge-multiple: true }
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: "out/*" }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          (cd out && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --verify-tag --generate-notes

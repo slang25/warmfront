@@ -1,0 +1,267 @@
+namespace warmfront
+
+/// A band of the map, top to bottom.
+@derive(std.Json)
+pub struct Layer {
+    pub id: str,
+    pub name: str,
+    pub blurb: str = "",
+}
+
+/// One capability of the codebase. `weight` is its share of the map, 1 to 10: set once by `seal`,
+/// so the map keeps its shape while the code under it grows.
+@derive(std.Json)
+pub struct Region {
+    pub id: str,
+    pub name: str,
+    pub blurb: str = "",
+    pub layer: str,
+    pub paths: Vec<str>,
+    pub weight: u64 = 0,
+}
+
+/// The fixed map an agent draws once and the repository keeps.
+@derive(std.Json)
+pub struct Atlas {
+    pub version: u64,
+    pub repo: str,
+    pub layers: Vec<Layer>,
+    pub regions: Vec<Region>,
+}
+
+/// Whether `rule` covers `path`: a folder ("src/"), a file ("src/app.ts"), or a pattern
+/// ("src/cart-*") where `*` stands for anything but a slash and `**` for anything. A pattern that
+/// matches a folder covers what is in it, and "a/**/b" covers "a/b"; "" covers everything.
+pub fn covers(rule: str, path: str) -> bool {
+    if rule.is_empty() || rule == path { return true }
+    if rule.contains("*") { return matches(rule, 0, path, 0) }
+    if rule.ends_with("/") { return path.starts_with(rule) }
+    path.len() > rule.len() && path.starts_with(rule) && path.byte(rule.len()) == '/'
+}
+
+priv fn matches(rule: str, r: u64, path: str, p: u64) -> bool {
+    let i = r
+    let j = p
+    while i < rule.len() && rule.byte(i) != '*' {
+        if j == path.len() || path.byte(j) != rule.byte(i) { return false }
+        i += 1
+        j += 1
+    }
+    if i == rule.len() { return j == path.len() || path.byte(j) == '/' || rule.ends_with("/") }
+    let deep = i + 1 < rule.len() && rule.byte(i + 1) == '*'
+    let next = if deep { i + 2 } else { i + 1 }
+    // "a/**/b" covers "a/b" too
+    if deep && next < rule.len() && rule.byte(next) == '/' && (j == 0 || path.byte(j - 1) == '/') && matches(rule, next + 1, path, j) { return true }
+    while true {
+        if matches(rule, next, path, j) { return true }
+        if j == path.len() || !deep && path.byte(j) == '/' { return false }
+        j += 1
+    }
+    false
+}
+
+/// How exactly `rule` names what it covers: its letters, wildcards aside.
+priv fn exactness(rule: str) -> u64 { rule.len() - std.text.count(rule, "*") }
+
+/// The region of `path`: the most exact rule that covers it.
+pub fn Atlas.region_of(a: Atlas, path: str) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for i in 0..a.regions.len() {
+        for rule in a.regions[i].paths {
+            let e = exactness(rule)
+            if (best.is_none() || e > most) && covers(rule, path) {
+                best = .Some(i)
+                most = e
+            }
+        }
+    }
+    best
+}
+
+/// The region of a path no rule covers: the one most files of its nearest mapped folder are in,
+/// else the last region. A file added after the map was drawn lands beside its neighbours.
+pub fn nearest_region(a: Atlas, files: Vec<File>, homes: Vec<Option<u64>>, path: str) -> u64 {
+    let dir = path.clone()
+    while (try std.text.rfind(dir, "/")).ok() is .Some(at) {
+        let up: str = dir[0..at].clone()
+        dir = move up
+        let votes: Vec<u64> = Vec.filled(a.regions.len(), 0)
+        let seen = false
+        let prefix = "$dir/"
+        for i in 0..files.len() {
+            if homes[i] is .Some(r) && files[i].path.starts_with(prefix) {
+                votes[r] += 1
+                seen = true
+            }
+        }
+        if seen {
+            let best: u64 = 0
+            for i in 0..votes.len() { if votes[i] > votes[best] { best = i } }
+            return best
+        }
+    }
+    a.regions.len() - 1
+}
+
+/// A region for each of `files`, in order.
+pub fn homes(a: Atlas, files: Vec<File>) -> Vec<u64> {
+    let known = [a.region_of(f.path) for f in files]
+    let out: Vec<u64> = []
+    for i in 0..files.len() {
+        out.push(match known[i] {
+            .Some(r) => r,
+            .None => nearest_region(a, files, known, files[i].path),
+        })
+    }
+    out
+}
+
+/// What keeps `a` from being a good map of `files`, in words an agent can act on.
+pub fn problems(a: Atlas, files: Vec<File>) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.version != 1 { out.push("version must be 1") }
+    if a.layers.len() < 2 || a.layers.len() > 6 { out.push("there are ${a.layers.len()} layers; use 3 to 6") }
+    if a.regions.len() < 2 || a.regions.len() > 20 { out.push("there are ${a.regions.len()} regions; use at most 20") }
+    let ids: Set<str> = Set.new()
+    let claimed: Set<str> = Set.new()
+    for r in a.regions {
+        if !ids.insert(r.id.clone()) { out.push("region id \"${r.id}\" is used twice") }
+        if r.name.is_empty() || r.name.len() > 24 { out.push("region \"${r.id}\": name must be 1 to 24 characters") }
+        if !r.name.is_empty() && r.name.byte(0) >= 'a' && r.name.byte(0) <= 'z' { out.push("region \"${r.id}\": \"${r.name}\" reads like a folder; say what it does, with a capital") }
+        if r.blurb.is_empty() { out.push("region \"${r.id}\" has no blurb") }
+        if !a.layers.any({ l => l.id == r.layer }) { out.push("region \"${r.id}\": no layer \"${r.layer}\"") }
+        if r.paths.is_empty() { out.push("region \"${r.id}\" has no paths") }
+        for p in r.paths {
+            let key = if p.ends_with("/") { p[0..p.len() - 1].clone() } else { p.clone() }
+            if !claimed.insert(key) { out.push("\"$p\" is listed twice; give it to one region") }
+            if !files.any({ f => covers(p, f.path) }) { out.push("region \"${r.id}\": \"$p\" matches no file") }
+        }
+    }
+    for l in a.layers {
+        let n: u64 = 0
+        for r in a.regions { if r.layer == l.id { n += 1 } }
+        if n == 0 { out.push("layer \"${l.id}\" has no regions") }
+        if n > 5 { out.push("layer \"${l.id}\" has $n regions; use at most 5") }
+    }
+    let total: u64 = 0
+    let held: Vec<u64> = Vec.filled(a.regions.len(), 0)
+    let missing: Vec<str> = []
+    for f in files {
+        total += f.lines
+        match a.region_of(f.path) {
+            .Some(r) => { held[r] += f.lines }
+            .None => missing.push(f.path.clone())
+        }
+    }
+    for i in 0..held.len() {
+        if held[i] * 10 > total * 4 { out.push("region \"${a.regions[i].id}\" holds ${held[i] * 100 / total}% of all lines; split it") }
+    }
+    if missing.len() > 0 {
+        let shown = missing.slice(0, std.num.min(missing.len(), 12))
+        out.push("${missing.len()} files are in no region: ${std.text.join(shown, ", ")}")
+    }
+    out
+}
+
+/// The lines and files each region of `a` holds.
+pub fn holdings(a: Atlas, files: Vec<File>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.filled(a.regions.len(), (0u64, 0u64))
+    let home = homes(a, files)
+    for i in 0..files.len() {
+        let (lines, count) = out[home[i]]
+        out[home[i]] = (lines + files[i].lines, count + 1)
+    }
+    out
+}
+
+/// A row per region: its share of the lines, its size on the map once sealed, and its name.
+pub fn table(a: Atlas, files: Vec<File>) -> str {
+    let total: u64 = 1
+    for f in files { total += f.lines }
+    let held = holdings(a, files)
+    let s = "share    lines  files  size  region\n"
+    for l in a.layers {
+        for i in 0..held.len() {
+            if a.regions[i].layer != l.id { continue }
+            let (lines, count) = held[i]
+            s.push("${column("${lines * 100 / total}%", 5)}${column("$lines", 9)}${column("$count", 7)}${column(if a.regions[i].weight == 0 { "-" } else { "${a.regions[i].weight}" }, 6)}  ${l.name} / ${a.regions[i].name}\n")
+        }
+    }
+    s
+}
+
+priv fn column(s: str, width: u64) -> str { "${" ".repeat(width - std.num.min(width, s.len()))}$s" }
+
+/// `a` with each region's weight set from the lines it holds today.
+pub fn weighed(a: Atlas, files: Vec<File>) -> Atlas {
+    let held: Vec<f64> = Vec.filled(a.regions.len(), 0.0)
+    let home = homes(a, files)
+    for i in 0..files.len() { held[home[i]] += files[i].lines.to_f64() }
+    let most: f64 = 1.0
+    for h in held { most = std.f64.max(most, std.f64.sqrt(h)) }
+    let out = a.clone()
+    for i in 0..held.len() {
+        out.regions[i].weight = std.f64.round(1.0 + 9.0 * std.f64.pow(std.f64.sqrt(held[i]) / most, 0.8)).to_u64()
+    }
+    out
+}
+
+priv fn sample() -> Atlas {
+    Atlas {
+        version: 1, repo: "demo",
+        layers: [Layer { id: "app", name: "App" }, Layer { id: "base", name: "Base" }].to_vec(),
+        regions: [
+            Region { id: "ui", name: "Screens", layer: "app", paths: ["src/"].to_vec() },
+            Region { id: "auth", name: "Sign in", layer: "app", paths: ["src/auth/", "src/login.ts"].to_vec() },
+            Region { id: "docs", name: "Docs", layer: "base", paths: ["docs", "README.md"].to_vec() },
+        ].to_vec(),
+    }
+}
+
+test "the longest rule wins, on folder boundaries" {
+    let a = sample()
+    assert (a.region_of("src/page.ts") ?? 9) == 0
+    assert (a.region_of("src/auth/token.ts") ?? 9) == 1
+    assert (a.region_of("src/login.ts") ?? 9) == 1
+    assert (a.region_of("docs/a.md") ?? 9) == 2
+    assert a.region_of("docsify/a.md").is_none()
+}
+
+test "patterns stop at a slash unless doubled" {
+    assert covers("lib/cart-*", "lib/cart-total.ts")
+    assert covers("lib/cart-*", "lib/cart-ui/row.ts")
+    assert !covers("lib/cart-*", "lib/deep/cart-total.ts")
+    assert covers("**/*.sql", "db/a/one.sql")
+    assert covers("lib/**/ws-*", "lib/ws-hub.ts")
+    assert covers("lib/**/ws-*", "lib/a/b/ws-hub.ts")
+    assert !covers("lib/**/ws-*", "lib/news-hub.ts")
+    assert covers("**/*.sql", "one.sql")
+    assert !covers("*.sql", "db/one.sql")
+    let a = sample()
+    a.regions[1].paths = ["src/log*"].to_vec()
+    assert (a.region_of("src/login.ts") ?? 9) == 1
+}
+
+test "a new file joins its folder's region" {
+    let a = sample()
+    a.regions[0].paths = ["src/page.ts"].to_vec()
+    let files = [File { path: "other.txt", lines: 1 }, File { path: "src/auth/a.ts", lines: 1 }, File { path: "src/auth/b.ts", lines: 1 }, File { path: "src/new.ts", lines: 1 }, File { path: "src/page.ts", lines: 1 }].to_vec()
+    let got = homes(a, files)
+    assert got[3] == 1
+    assert got[0] == 2
+}
+
+test "check names each problem" {
+    let a = sample()
+    let files = [File { path: "docs/a.md", lines: 10 }, File { path: "lost.ts", lines: 10 }, File { path: "src/auth/x.ts", lines: 10 }].to_vec()
+    let said = std.text.join(problems(a, files), "\n")
+    assert said.contains("\"src/login.ts\" matches no file")
+    assert said.contains("1 files are in no region: lost.ts")
+    a.regions[0].name = "frontend"
+    a.regions[0].blurb = ""
+    let named = std.text.join(problems(a, files), "\n")
+    assert named.contains("\"frontend\" reads like a folder") && named.contains("has no blurb")
+    a.regions[0].paths = ["docs/"].to_vec()
+    assert std.text.join(problems(a, files), "\n").contains("\"docs\" is listed twice")
+}

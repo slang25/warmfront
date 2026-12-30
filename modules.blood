@@ -1,0 +1,169 @@
+/// Which file an import means: relative paths, tsconfig aliases and the repository's own packages.
+namespace warmfront
+
+/// A `paths` entry of a tsconfig: under `dir`, `before*after` stands for each of `to`.
+priv struct Alias { dir: str, before: str, after: str, star: bool, to: Vec<str> }
+priv struct Package { dir: str, roots: Vec<str> }
+
+pub struct Modules { files: Set<str>, aliases: Vec<Alias>, packages: Map<str, Package> }
+
+const ENDINGS: [str; 9] = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts", ".d.ts"]
+
+pub fn is_module_config(path: str) -> bool {
+    let name = base_name(path)
+    name == "package.json" || name.ends_with(".json") && (name.starts_with("tsconfig") || name.starts_with("jsconfig"))
+}
+
+/// `dir` and `rest` as one clean path, or none if it climbs out of the repository.
+priv fn joined(dir: str, rest: str) -> Option<str> {
+    let parts: Vec<str> = []
+    for p in "$dir/$rest".split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p != ".." { parts.push(p.clone()); continue }
+        if parts.is_empty() { return .None }
+        parts.truncate(parts.len() - 1)
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+priv fn folder_of(path: str) -> str { std.path.parent(path) ?? "" }
+
+priv fn is_inside(path: str, dir: str) -> bool { dir.is_empty() || path.starts_with("$dir/") }
+
+/// JSON with comments and trailing commas, as tsconfig files are written, without them.
+priv fn plain_json(text: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text[i]
+        if c == '"' {
+            let from = i
+            i += 1
+            while i < text.len() && text[i] != '"' { i += if text[i] == '\\' { 2u64 } else { 1u64 } }
+            i = std.num.min(i + 1, text.len())
+            for k in from..i { out.push(text[k]) }
+            continue
+        }
+        if c == '/' && i + 1 < text.len() && text[i + 1] == '/' {
+            i = std.bytes.find_byte(text, i, text.len(), '\n')
+            continue
+        }
+        if c == '/' && i + 1 < text.len() && text[i + 1] == '*' {
+            i = std.num.min(std.bytes.find(text, i + 2, text.len(), [42u8, 47u8]) + 2, text.len())
+            continue
+        }
+        if c == ']' || c == '}' {
+            let k = out.len()
+            while k > 0 && (out[k - 1] == ' ' || out[k - 1] == '\n' || out[k - 1] == '\r' || out[k - 1] == '\t') { k -= 1 }
+            if k > 0 && out[k - 1] == ',' { out.truncate(k - 1) }
+        }
+        out.push(c)
+        i += 1
+    }
+    out
+}
+
+/// The strings `v` leads to, outermost first: `exports` nests its conditions.
+priv fn strings_in(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .Str { value } => out.push(value.clone())
+        .Object { keys, values } => {
+            for i in 0..keys.len() { if !keys[i].starts_with("./") { strings_in(values[i], mut out) } }
+        }
+        _ => {}
+    }
+}
+
+pub fn Modules.new(move files: Set<str>) -> Modules { Modules { files: move files, aliases: [], packages: Map.new() } }
+
+/// Learns from a tsconfig or package.json at `path`; one that does not parse teaches nothing.
+pub fn Modules.learn(mut m: Modules, path: str, text: [u8]) {
+    let .Some(v) = (try std.json.Value.parse_bytes(plain_json(text))).ok() else { return }
+    let dir = folder_of(path)
+    if base_name(path) == "package.json" {
+        let name = ((try v.get("name")).ok() ?? return).as_str() ?? return
+        let roots: Vec<str> = []
+        for key in ["source", "module", "main", "types"] { if v.get_view(key) is .Some(at) { strings_in(at, mut roots) } }
+        if v.get_view("exports") is .Some(at) {
+            if at.get_view(".") is .Some(root) { strings_in(root, mut roots) } else { strings_in(at, mut roots) }
+        }
+        roots.push("index")
+        roots.push("src/index")
+        m.packages.insert(name, Package { dir, roots: move roots })
+        return
+    }
+    let options = (try v.get("compilerOptions")).ok() ?? return
+    let base = dir.clone()
+    if options.get_view("baseUrl") is .Some(url) { base = joined(dir, url.as_str() ?? ".") ?? dir.clone() }
+    let paths = (try options.get("paths")).ok() ?? return
+    let .Object { keys, values } = paths else { return }
+    for i in 0..keys.len() {
+        let to: Vec<str> = []
+        for k in 0..values[i].len() { if (try values[i].at(k)).ok() is .Some(t) { if joined(base, t.as_str() ?? "") is .Some(full) { to.push(full) } } }
+        let cut = keys[i].find("*") ?? keys[i].len()
+        let star = cut < keys[i].len()
+        m.aliases.push(Alias { dir: dir.clone(), before: keys[i][0..cut].clone(), after: if star { keys[i][cut + 1..keys[i].len()].clone() } else { "" }, star, to: move to })
+    }
+    // the innermost config speaks first, then the longest match
+    m.aliases.sort_by_key { a => 1_000_000 - a.dir.len() * 1000 - a.before.len() }
+}
+
+/// The file at `path` as an import writes it: as is, by its source, without its ending, or a folder.
+priv fn Modules.at(m: Modules, path: str) -> Option<str> {
+    if m.files.contains(path) && !path.is_empty() { return .Some(path.clone()) }
+    for (js, ts) in [(".js", ".ts"), (".js", ".tsx"), (".jsx", ".tsx"), (".mjs", ".mts"), (".cjs", ".cts")] {
+        if path.ends_with(js) {
+            let source = "${path[0..path.len() - js.len()]}$ts"
+            if m.files.contains(source) { return .Some(source) }
+        }
+    }
+    for e in ENDINGS { if m.files.contains("$path$e") { return .Some("$path$e") } }
+    for e in ENDINGS {
+        let index = if path.is_empty() { "index$e" } else { "$path/index$e" }
+        if m.files.contains(index) { return .Some(index) }
+    }
+    .None
+}
+
+/// The repository file that `spec` means in `from`; none for an outside package.
+pub fn Modules.resolve(m: Modules, from: str, spec: str) -> Option<str> {
+    if spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../") {
+        return m.at(joined(folder_of(from), spec) ?? return .None)
+    }
+    for a in m.aliases {
+        if !is_inside(from, a.dir) || !spec.starts_with(a.before) || !spec.ends_with(a.after) || spec.len() < a.before.len() + a.after.len() { continue }
+        if !a.star && spec != a.before { continue }
+        let middle: str = spec[a.before.len()..spec.len() - a.after.len()].clone()
+        for t in a.to { if m.at(t.replace("*", middle)) is .Some(hit) { return .Some(hit) } }
+    }
+    // "name", "name/sub", "@scope/name" or "@scope/name/sub"
+    let cut = spec.find("/") ?? spec.len()
+    if spec.starts_with("@") && cut < spec.len() { cut = spec.find_from("/", cut + 1) ?? spec.len() }
+    let p = m.packages.lookup(spec[0..cut].clone()) ?? return .None
+    if cut < spec.len() {
+        let sub: str = spec[cut + 1..spec.len()].clone()
+        for t in [sub.clone(), "src/$sub"] { if m.at(joined(p.dir, t) ?? continue) is .Some(hit) { return .Some(hit) } }
+        return .None
+    }
+    for r in p.roots { if m.at(joined(p.dir, r) ?? continue) is .Some(hit) { return .Some(hit) } }
+    .None
+}
+
+test "imports resolve as TypeScript and Node resolve them" {
+    let files: Set<str> = Set.new()
+    for f in ["web/src/lib/a.ts", "web/src/ui/index.tsx", "api/x.js", "api/y.mts", "kit/src/index.ts", "kit/src/sub.ts", "web/src/page.tsx"] { let _ = files.insert(f.clone()) }
+    let m = Modules.new(move files)
+    m.learn("web/tsconfig.json", std.bytes.of_str("{ // aliases\n \"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"], /* two */ }, },\n}"))
+    m.learn("kit/package.json", std.bytes.of_str("{\"name\":\"@demo/kit\",\"exports\":{\".\":{\"import\":\"./dist/index.js\"}}}"))
+    m.learn("broken/package.json", std.bytes.of_str("{"))
+    let page = "web/src/page.tsx"
+    assert (m.resolve(page, "@/lib/a") ?? "") == "web/src/lib/a.ts"
+    assert (m.resolve(page, "./lib/a.js") ?? "") == "web/src/lib/a.ts"
+    assert (m.resolve(page, "./ui") ?? "") == "web/src/ui/index.tsx"
+    assert (m.resolve("web/src/ui/b.ts", ".") ?? "") == "web/src/ui/index.tsx"
+    assert (m.resolve(page, "@demo/kit") ?? "") == "kit/src/index.ts"
+    assert (m.resolve(page, "@demo/kit/sub") ?? "") == "kit/src/sub.ts"
+    assert (m.resolve("api/x.js", "./y.mjs") ?? "") == "api/y.mts"
+    for outside in ["react", "@/lib/none", "../../../../etc/passwd"] { assert m.resolve(page, outside).is_none() }
+    assert m.resolve("api/x.js", "@/lib/a").is_none()
+}

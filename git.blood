@@ -1,0 +1,132 @@
+namespace warmfront
+
+/// A `git` command that exited with an error.
+pub struct GitFailed { pub command: str, pub message: str }
+
+@derive(Copy, Eq)
+pub enum Status { Added, Deleted, Modified }
+
+/// One file a change touches. Binary files count no lines.
+pub struct Change { pub path: str, pub added: u64, pub deleted: u64, pub status: Status }
+
+pub fn Change.lines(c: Change) -> u64 { c.added + c.deleted }
+
+/// A text file and its number of lines.
+pub struct File { pub path: str, pub lines: u64 }
+
+const MAX_OUTPUT: u64 = 1_073_741_824
+const EMPTY_TREE: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+pub fn git(repo: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    let c = std.sys.command("git")
+    std.sys.arg(mut c, "-C")
+    std.sys.arg(mut c, repo)
+    for a in args { std.sys.arg(mut c, a) }
+    let out = std.sys.run_bytes(c, MAX_OUTPUT)?
+    if out.status is .Code(0) { return out.stdout }
+    fail GitFailed { command: args[0].clone(), message: std.text.from_utf8_lossy(out.stderr).trim() }
+}
+
+pub fn git_line(repo: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    std.text.from_utf8_lossy(git(repo, args)?).trim()
+}
+
+/// The NUL-terminated fields of `bytes`.
+pub fn fields(bytes: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == 0 {
+            out.push(std.text.from_utf8_lossy(bytes[start..i]))
+            start = i + 1
+        }
+    }
+    out
+}
+
+priv struct Count { path: str, added: u64, deleted: u64, is_binary: bool }
+
+/// Reads `git diff --numstat -z`, where a rename spreads over three fields.
+priv fn counts(bytes: [u8]) -> Vec<Count> {
+    let parts = fields(bytes)
+    let out: Vec<Count> = []
+    let i: u64 = 0
+    while i < parts.len() {
+        let cols = parts[i].split("\t")
+        i += 1
+        if cols.len() < 3 { continue }
+        // a path may itself hold a tab
+        let path = std.text.join(cols.slice(2, cols.len()), "\t")
+        if path.is_empty() {
+            if i + 1 >= parts.len() { break }
+            path = parts[i + 1].clone()
+            i += 2
+        }
+        out.push(Count {
+            path,
+            added: std.num.parse_u64(cols[0]) ?? 0,
+            deleted: std.num.parse_u64(cols[1]) ?? 0,
+            is_binary: cols[0] == "-",
+        })
+    }
+    out
+}
+
+const GENERATED: [str; 14] = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "Cargo.lock", "go.sum", "poetry.lock", "uv.lock", "composer.lock", "Gemfile.lock", "packages.lock.json", ".snap", ".min.js", ".min.css"]
+
+/// Whether `path` is written by a tool or copied from elsewhere. Such a file keeps its place on the map but counts as one line of
+/// code and one line of change, or a lockfile would outshine the work.
+pub fn is_generated(path: str) -> bool {
+    for g in GENERATED { if path.ends_with(g) { return true } }
+    for f in ["vendor/", "node_modules/"] { if path.starts_with(f) || path.contains("/$f") { return true } }
+    path.starts_with(".warmfront/") || path.starts_with(".isobar/")
+}
+
+/// Every text file at `rev` with its line count, sorted by path.
+pub fn files_at(repo: str, rev: str) -> Vec<File> needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    let raw = git(repo, ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", EMPTY_TREE, rev.clone(), "--"])?
+    let out: Vec<File> = []
+    for c in counts(raw) {
+        if !c.is_binary { out.push(File { path: c.path.clone(), lines: if is_generated(c.path) { 1 } else { c.added } }) }
+    }
+    out.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    out
+}
+
+/// What `head` changes since `base`, sorted by path; a rename counts at its new path.
+pub fn changes(repo: str, base: str, head: str) -> Vec<Change> needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    let names = fields(git(repo, ["diff", "--name-status", "-z", "-M", "--no-ext-diff", base.clone(), head.clone(), "--"])?)
+    let status: Map<str, Status> = Map.new()
+    let i: u64 = 0
+    while i + 1 < names.len() {
+        let code = names[i].clone()
+        if code.starts_with("R") || code.starts_with("C") {
+            if i + 2 < names.len() { status.insert(names[i + 2].clone(), .Modified) }
+            i += 3
+            continue
+        }
+        let s: Status = if code == "A" { .Added } else if code == "D" { .Deleted } else { .Modified }
+        status.insert(names[i + 1].clone(), s)
+        i += 2
+    }
+    let raw = git(repo, ["diff", "--numstat", "-z", "-M", "--no-ext-diff", base.clone(), head.clone(), "--"])?
+    let out: Vec<Change> = []
+    for c in counts(raw) {
+        out.push(Change { path: c.path.clone(), added: c.added, deleted: c.deleted, status: status.get(c.path) ?? Status.Modified })
+    }
+    out.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    out
+}
+
+test "numstat reads plain, renamed and binary rows" {
+    let raw = std.bytes.of_str("3\t1\ta.ts\0")
+    let got = counts(raw)
+    assert got.len() == 1
+    assert got[0].path == "a.ts"
+    assert got[0].added == 3
+    assert got[0].deleted == 1
+    let more = counts(std.bytes.of_str("2\t0\t\0old.ts\0new.ts\0-\t-\tlogo.png\0"))
+    assert more.len() == 2
+    assert more[0].path == "new.ts"
+    assert more[1].is_binary
+}

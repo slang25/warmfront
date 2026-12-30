@@ -1,0 +1,63 @@
+# Checks, tests and packs warmfront on every platform it is released for.
+name: build
+on: workflow_call
+permissions:
+  contents: read
+env:
+  BLOOD: 0.0.25
+  # any CPU of the kind, not only recent ones
+  BLOOD_CPU: generic
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, name: linux-x64, target: x86_64-unknown-linux-musl }
+          - { runner: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { runner: macos-15, name: macos-arm64, target: macos-arm64 }
+          - { runner: windows-2025, name: windows-x64, target: windows-x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Install Blood
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          if [[ $RUNNER_OS == Linux ]]; then sudo apt-get update -q; sudo apt-get install -yq musl-dev; fi
+      - name: Install Blood
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP install.ps1
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD/tools/install/install.ps1" -OutFile $script
+          & $script -Version $env:BLOOD
+          Add-Content $env:GITHUB_PATH "$env:LOCALAPPDATA\Programs\Blood\bin"
+      - run: blood check && blood lint
+      - run: blood test
+      - name: Build
+        run: blood build --release --target ${{ matrix.target }} -o warmfront${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Try it on this repository
+        run: |
+          ./warmfront check
+          ./warmfront render --base HEAD~1 --out "$RUNNER_TEMP/drawn" || [[ $(git rev-list --count HEAD) == 1 ]]
+      - name: Try the action
+        if: runner.os == 'Linux'
+        run: action/test.sh ./warmfront
+      - name: Pack
+        run: |
+          mkdir pack && cp warmfront* LICENSE pack/
+          action/notices.sh > pack/THIRD-PARTY-NOTICES.txt
+          if [[ $RUNNER_OS == Windows ]]; then 7z a -bso0 warmfront-${{ matrix.name }}.zip ./pack/*
+          else (cd pack && tar czf ../warmfront-${{ matrix.name }}.tar.gz *); fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: warmfront-${{ matrix.name }}
+          path: warmfront-${{ matrix.name }}.*
+          if-no-files-found: error

@@ -1,0 +1,473 @@
+/// Which unchanged files use what a change touched. tree-sitter reads the declarations around each
+/// changed line, then every import that leads to them, then where the imported names are used.
+namespace warmfront
+
+/// A line of the new file that the change wrote or, for a `gap`, the line after which it took some out.
+@derive(Copy, Eq)
+pub struct Edit { line: u64, gap: bool }
+
+/// What one unchanged file uses of the change, and the line where it first does.
+pub struct Uses { pub names: Vec<str>, pub line: u64, pub count: u64 }
+
+/// The edits of a `-U0` patch of one file.
+pub fn edits_in(patch: str) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    for row in patch.lines() {
+        if !row.starts_with("@@ ") { continue }
+        let .Some(plus) = (try row.find("+")).ok() else { continue }
+        let .Some(end) = (try row.find_from(" @@", plus)).ok() else { continue }
+        let range: str = row[plus + 1..end].clone()
+        let span = range.split(",")
+        let start = std.num.parse_u64(span[0]) ?? 0
+        let count: u64 = if span.len() > 1 { std.num.parse_u64(span[1]) ?? 1 } else { 1 }
+        if count == 0 { out.push(Edit { line: start, gap: true }) }
+        for n in 0..count { out.push(Edit { line: start + n, gap: false }) }
+    }
+    out
+}
+
+/// A top-level declaration and the lines it spans.
+priv struct Declared { name: str, node: u64, from: u64, to: u64 }
+
+priv fn is_name(k: Kinds, kind: u32) -> bool { kind == k.identifier || kind == k.type_identifier || kind == k.shorthand }
+
+priv fn declared(t: Tree<Kinds>, i: u64, name: str) -> Declared { Declared { name: name.clone(), node: i, from: t.nodes[i].line.to_u64(), to: t.nodes[i].last_line.to_u64() } }
+
+/// The declarations statement `i` makes. One without a name of its own is called "default".
+priv fn push_declared(t: Tree<Kinds>, i: u64, mut out: Vec<Declared>) {
+    let n = t.nodes[i]
+    let k = t.k
+    if n.kind == k.export_statement {
+        if t.field(i, k.f_declaration) is .Some(d) {
+            push_declared(t, d, mut out)
+        } else if t.field(i, k.f_value) is .Some(v) {
+            if t.nodes[v].kind != k.identifier { out.push(declared(t, i, "default")) }
+        }
+    } else if n.kind == k.ambient || n.kind == k.expression_statement {
+        for c in t.children(i) { if t.nodes[c].kind != k.expression_statement { push_declared(t, c, mut out) } }
+    } else if n.kind == k.lexical || n.kind == k.variable {
+        for c in t.children(i) {
+            if t.nodes[c].kind != k.declarator { continue }
+            let at = t.field(c, k.f_name) ?? continue
+            // a pattern declares each name in it
+            for d in at..t.nodes[at].next.to_u64() {
+                if t.nodes[d].kind == k.identifier || t.nodes[d].kind == k.shorthand_pattern { out.push(declared(t, c, t.said(d))) }
+            }
+        }
+    } else if n.kind == k.internal || k.named.any({ x => x == n.kind }) {
+        out.push(declared(t, i, if t.field(i, k.f_name) is .Some(at) { t.said(at) } else { "default" }))
+    }
+}
+
+/// Each name the file exports from itself, with the name it has inside.
+priv fn exports_of(t: Tree<Kinds>) -> Vec<(str, str)> {
+    let k = t.k
+    let out: Vec<(str, str)> = []
+    for i in t.children(0) {
+        if t.nodes[i].kind != k.export_statement || t.field(i, k.f_source).is_some() { continue }
+        let is_default = t.children(i).any({ c => t.nodes[c].leaf == 1 && t.nodes[c].end - t.nodes[c].start == 7 && t.said(c) == "default" })
+        if t.field(i, k.f_value) is .Some(v) {
+            out.push(("default", if t.nodes[v].kind == k.identifier { t.said(v) } else { "default" }))
+            continue
+        }
+        let made: Vec<Declared> = []
+        push_declared(t, i, mut made)
+        for d in made { out.push((if is_default { "default" } else { d.name.clone() }, d.name.clone())) }
+        for c in i..t.nodes[i].next.to_u64() {
+            if t.nodes[c].kind != k.export_specifier { continue }
+            let own = t.field(c, k.f_name) ?? continue
+            out.push((t.said(t.field(c, k.f_alias) ?? own), t.said(own)))
+        }
+    }
+    out
+}
+
+/// The exports `edits` touch: those they fall in, comments aside, and those that lean on a touched
+/// declaration the file keeps to itself.
+priv fn touched_exports(t: Tree<Kinds>, edits: Vec<Edit>) -> Vec<str> {
+    let k = t.k
+    if t.nodes.is_empty() { return [] }
+    let code: Vec<bool> = Vec.filled(t.nodes[0].last_line.to_u64() + 2, false)
+    for n in t.nodes { if n.leaf == 1 && n.kind != k.comment && n.end > n.start { for l in n.line.to_u64()..n.last_line.to_u64() + 1 { code[l] = true } } }
+    let made: Vec<Declared> = []
+    for i in t.children(0) { push_declared(t, i, mut made) }
+    let exports = exports_of(t)
+    let hit = [edits.any({ e => if e.gap { d.from <= e.line && e.line < d.to } else { d.from <= e.line && e.line <= d.to && e.line < code.len() && code[e.line] } }) for d in made]
+    let grew = true
+    while grew {
+        grew = false
+        let kept: Set<str> = Set.new()
+        for i in 0..made.len() { if hit[i] && !exports.any({ e => e.1 == made[i].name }) { let _ = kept.insert(made[i].name.clone()) } }
+        if kept.is_empty() { break }
+        for i in 0..made.len() {
+            if hit[i] { continue }
+            for c in made[i].node..t.nodes[made[i].node].next.to_u64() {
+                if is_name(k, t.nodes[c].kind) && kept.contains(t.said(c)) { hit[i] = true; grew = true; break }
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..made.len() {
+        if !hit[i] { continue }
+        // a CommonJS file exports nothing by syntax, so its own names stand in
+        if exports.is_empty() { out.push(made[i].name.clone()) }
+        for (name, own) in exports { if own == made[i].name && !out.contains(name) { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// What a file does with the touched `names` of another: where it uses them, and which it exports on.
+priv struct Found { uses: Vec<(str, u64)>, passed: Vec<str> }
+
+priv fn uses_in(t: Tree<Kinds>, names: Set<str>, leads: str -> bool) -> Found {
+    let k = t.k
+    let out = Found { uses: [], passed: [] }
+    // the names this file gives what it imports: one export, or everything under a prefix
+    let one: Map<str, str> = Map.new()
+    let whole: Map<str, u64> = Map.new()
+    let told: Vec<(str, u64)> = []
+    for i in 0..t.nodes.len() {
+        let n = t.nodes[i]
+        let line = n.line.to_u64()
+        if n.kind == k.import_statement || n.kind == k.export_statement {
+            let source = t.field(i, k.f_source) ?? continue
+            if !leads(t.quoted(source)) { continue }
+            let anything = false
+            for c in i + 1..n.next.to_u64() {
+                let kind = t.nodes[c].kind
+                if kind == k.specifier || kind == k.export_specifier {
+                    anything = true
+                    let from = t.field(c, k.f_name) ?? continue
+                    let to = t.said(t.field(c, k.f_alias) ?? from)
+                    if !names.contains(t.said(from)) { continue }
+                    if kind == k.specifier { one.insert(to.clone(), t.said(from)); told.push((t.said(from), t.nodes[c].line.to_u64())) } else { out.passed.push(to.clone()); out.uses.push((t.said(from), line)) }
+                } else if kind == k.namespace_import {
+                    for d in t.children(c) { if t.nodes[d].kind == k.identifier { whole.insert(t.said(d), line) } }
+                } else if kind == k.namespace_export {
+                    anything = true
+                    for d in t.children(c) { if t.nodes[d].kind == k.identifier { out.passed.push(t.said(d)) } }
+                    for name in names.items_view() { out.uses.push((name.clone(), line)) }
+                } else if kind == k.import_clause {
+                    for d in t.children(c) { if t.nodes[d].kind == k.identifier && names.contains("default") { one.insert(t.said(d), "default"); told.push(("default", line)) } }
+                }
+            }
+            // `export * from` hands on all but the default
+            if n.kind == k.export_statement && !anything { for name in names.items_view() { if name != "default" { out.passed.push(name.clone()); out.uses.push((name.clone(), line)) } } }
+        } else if n.kind == k.call {
+            // `import('./x')` and `require('./x')`
+            let callee = t.field(i, k.f_function) ?? continue
+            if t.nodes[callee].kind != k.import && !(t.nodes[callee].kind == k.identifier && t.said(callee) == "require") { continue }
+            let list = t.field(i, k.f_arguments) ?? continue
+            let given = t.children(list)
+            if given.len() < 2 || t.nodes[given[1]].kind != k.string || !leads(t.quoted(given[1])) { continue }
+            let p = t.parent(i)
+            while p > 0 && t.nodes[p].kind != k.declarator && t.nodes[p].kind != k.assignment && t.nodes[p].kind != k.lexical && t.nodes[p].kind != k.call && t.nodes[p].kind != k.expression_statement && t.nodes[p].kind != k.export_statement { p = t.parent(p) }
+            let left = t.field(p, if t.nodes[p].kind == k.declarator { k.f_name } else { k.f_left })
+            if left is .Some(l) { if t.nodes[l].kind == k.identifier && t.nodes[t.parent(i)].kind != k.member { whole.insert(t.said(l), line); continue } }
+            // otherwise the names stand near: `const { a } = await import(..)`, `import(..).then((m) => m.a)`
+            while p > 0 && t.nodes[p].kind == k.call { p = t.parent(p); while p > 0 && t.nodes[p].kind != k.call && t.nodes[p].kind != k.declarator && t.nodes[p].kind != k.expression_statement && t.nodes[p].kind != k.export_statement && t.nodes[p].kind != k.assignment { p = t.parent(p) } }
+            let near = false
+            for c in p..t.nodes[p].next.to_u64() {
+                if t.nodes[c].kind != k.property && t.nodes[c].kind != k.shorthand_pattern { continue }
+                if names.contains(t.said(c)) { out.uses.push((t.said(c), t.nodes[c].line.to_u64())); near = true }
+            }
+            if !near && names.contains("default") && !(left is .Some(_)) { out.uses.push(("default", line)) }
+        }
+    }
+    if one.len() == 0 && whole.len() == 0 { return out }
+
+    // now the uses, stepping over the imports themselves
+    let used: Set<str> = Set.new()
+    let i: u64 = 0
+    while i < t.nodes.len() {
+        let n = t.nodes[i]
+        if n.kind == k.import_statement { i = n.next.to_u64(); continue }
+        if n.kind == k.export_specifier {
+            let own = t.field(i, k.f_name)
+            if own is .Some(o) { if one.lookup(t.said(o)) is .Some(name) {
+                out.passed.push(t.said(t.field(i, k.f_alias) ?? o))
+                out.uses.push((name.clone(), n.line.to_u64()))
+                let _ = used.insert(name)
+            } }
+            i = n.next.to_u64()
+            continue
+        }
+        if is_name(k, n.kind) {
+            if one.lookup(t.said(i)) is .Some(name) { out.uses.push((name.clone(), n.line.to_u64())); let _ = used.insert(name) }
+        } else if n.kind == k.member || n.kind == k.nested_type || n.kind == k.nested {
+            let at = t.field(i, if n.kind == k.nested_type { k.f_module } else { k.f_object })
+            let what = t.field(i, if n.kind == k.nested_type { k.f_name } else { k.f_property })
+            if at is .Some(a) { if what is .Some(w) { if whole.contains(t.said(a)) && names.contains(t.said(w)) { out.uses.push((t.said(w), t.nodes[w].line.to_u64())) } } }
+        }
+        i += 1
+    }
+    // imported and never used again is still a tie
+    for (name, line) in told { if !used.contains(name) { out.uses.push((name.clone(), line)) } }
+    out
+}
+
+const SOURCE: [str; 34] = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".cs", ".fs", ".vb", ".java", ".kt", ".scala", ".go", ".rs", ".py", ".rb", ".php", ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".dart", ".ex", ".exs", ".lua", ".zig", ".blood", ".vue", ".svelte"]
+
+pub fn is_source(path: str) -> bool {
+    for e in SOURCE { if path.ends_with(e) { return true } }
+    false
+}
+
+pub fn is_test(path: str) -> bool { std.text.lower(path).contains("test") }
+
+/// Longer files are generated or vendored.
+const MOST_BYTES: u64 = 2_000_000
+
+/// Every file at a commit, read in one go: `git cat-file --batch` output, walked blob by blob.
+priv struct Blobs { raw: Vec<u8>, at: u64 }
+priv struct Blob { path: str, from: u64, to: u64 }
+
+priv fn blobs_at(repo: str, rev: str) -> Blobs needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    // git runs an alias in the shell it brings along, so this needs none of its own, on Windows either
+    let pipe = r#"alias.blobs-at=!f() { git -c core.quotepath=off ls-tree -r --format='%(objectname) %(path)' "$1" | git cat-file --batch='%(objecttype) %(objectsize) %(rest)' --buffer; }; f"#
+    let c = std.sys.command("git")
+    for a in ["-C", repo.clone(), "-c", pipe, "blobs-at", rev.clone()] { std.sys.arg(mut c, a) }
+    let out = std.sys.run_bytes(c, MAX_OUTPUT)?
+    if out.status is .Code(0) { return Blobs { raw: out.stdout, at: 0 } }
+    fail GitFailed { command: "cat-file", message: std.text.from_utf8_lossy(out.stderr).trim() }
+}
+
+/// The next blob; anything else, such as a submodule git reports missing, is stepped over.
+priv fn Blobs.next(mut b: Blobs) -> Option<Blob> {
+    while b.at < b.raw.len() {
+        let end = std.bytes.find_byte(b.raw, b.at, b.raw.len(), '\n')
+        let head = std.text.from_utf8_lossy(b.raw[b.at..end])
+        b.at = end + 1
+        if !head.starts_with("blob ") { continue }
+        let .Some(gap) = (try head.find_from(" ", 5)).ok() else { continue }
+        let size = std.num.parse_u64(head[5..gap]) ?? 0
+        let from = b.at
+        b.at = from + size + 1
+        if from + size > b.raw.len() { return .None }
+        return .Some(Blob { path: head[gap + 1..head.len()].clone(), from, to: from + size })
+    }
+    .None
+}
+
+/// The paths `text` might import: what every quoted string that looks like one resolves to. Cheap,
+/// and more than the truth, so the syntax tree only has to be built where it can matter.
+priv fn leads_in(text: [u8], from: str, m: Modules, mut known: Map<str, Option<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    let dir = folder_of(from)
+    let i: u64 = 0
+    while i < text.len() {
+        i = std.bytes.find_byte3(text, i, text.len(), '\'', '"', '`')
+        if i >= text.len() { break }
+        let end = i + 1
+        while end < text.len() && end - i < 200 && text[end] > ' ' && text[end] != '\'' && text[end] != '"' && text[end] != '`' { end += 1 }
+        if end < text.len() && text[end] == text[i] && end > i + 1 {
+            let spec = std.text.from_utf8_lossy(text[i + 1..end])
+            let key = "$dir\n$spec"
+            if !known.contains(key) { known.insert(key.clone(), m.resolve(from, spec)) }
+            if known.lookup(key) is .Some(hit) { if hit is .Some(path) { if !out.contains(path) { out.push(path.clone()) } } }
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn tree_at(blobs: Blobs, b: Blob, kinds: [Kinds]) -> Tree<Kinds> needs { TreeSitter } {
+    let which = grammar_of(b.path) ?? 0
+    let text = std.slice.to_vec(blobs.raw[b.from..b.to])
+    let nodes = parsed(which, text)
+    Tree { k: kinds[which.to_u64()].clone(), text: move text, nodes: move nodes }
+}
+
+priv fn is_csharp(path: str) -> bool { path.ends_with(".cs") }
+
+/// Above this much C#, only files holding a touched name are read, which costs some of what is known
+/// of the types between.
+const MOST_CSHARP: u64 = 40_000_000
+
+priv fn Uses.add(mut u: Uses, name: str, line: u64) {
+    if !u.names.contains(name) { u.names.push(name.clone()) }
+    u.line = if u.count == 0 { line } else { std.num.min(u.line, line) }
+    u.count += 1
+}
+
+/// What a change touched, each as `path name` or `path:line name`, and the unchanged files that use any of it.
+/// `unread` counts the changed source files in languages that are not followed.
+pub struct Reach { pub touched: Vec<str>, pub uses: Map<str, Uses>, pub unread: u64 }
+
+/// Follows the change through JavaScript, TypeScript and C#.
+pub fn reached(repo: str, base: str, head: str, change: Vec<Change>) -> Reach needs { std.sys.Process, TreeSitter } fails { std.sys.IoError, GitFailed } {
+    let out = Reach { touched: [], uses: Map.new(), unread: [c.path.clone() for c in change if is_source(c.path) && !is_csharp(c.path) && grammar_of(c.path).is_none()].len() }
+    let changed: Set<str> = Set.new()
+    for c in change { if !(c.status is .Deleted) { let _ = changed.insert(c.path.clone()) } }
+    let modules = change.any({ c => grammar_of(c.path).is_some() && !(c.status is .Deleted) })
+    let csharp = change.any({ c => is_csharp(c.path) && !(c.status is .Deleted) })
+    if !modules && !csharp { return out }
+
+    let blobs = blobs_at(repo, head)?
+    let edits: Vec<(str, Vec<Edit>)> = []
+    let patches = std.text.from_utf8_lossy(git(repo, ["-c", "core.quotepath=off", "diff", "-U0", "-M", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", base.clone(), head.clone(), "--"])?)
+    for patch in patches.split("\ndiff --git ") {
+        let .Some(at) = (try patch.find("\n+++ b/")).ok() else { continue }
+        let end = patch.find_from("\n", at + 7) ?? patch.len()
+        edits.push((patch[at + 7..end].trim(), edits_in(patch)))
+    }
+    if modules { follow_modules(mut blobs, edits, changed, mut out) }
+    if csharp { follow_csharp(mut blobs, edits, changed, mut out) }
+    out
+}
+
+priv fn follow_csharp(mut blobs: Blobs, edits: Vec<(str, Vec<Edit>)>, changed: Set<str>, mut out: Reach) needs { TreeSitter } {
+    let sources: Vec<Blob> = []
+    let total: u64 = 0
+    let c = Cs.new()
+    blobs.at = 0
+    while blobs.next() is .Some(b) {
+        if b.path.ends_with(".csproj") || b.path.ends_with(".props") || b.path.ends_with(".targets") { c.learn(b.path, std.text.from_utf8_lossy(blobs.raw[b.from..b.to])) }
+        if is_csharp(b.path) && b.to - b.from <= MOST_BYTES { total += b.to - b.from; sources.push(b) }
+    }
+    // the changed files first: they say which names matter
+    for b in sources { if changed.contains(b.path) { c.add(b.path, std.slice.to_vec(blobs.raw[b.from..b.to])) } }
+    let first = CsTouched { types: Set.new(), members: Set.new() }
+    for (path, list) in edits { c.touch(path, list, mut first) }
+    if first.types.len() == 0 && first.members.len() == 0 { return }
+    let words = c.words(first)
+    for b in sources {
+        if changed.contains(b.path) || total > MOST_CSHARP && !holds_word(blobs.raw[b.from..b.to], words) { continue }
+        c.add(b.path, std.slice.to_vec(blobs.raw[b.from..b.to]))
+    }
+    c.widen(mut first)
+    out.touched.append_move(c.told(first))
+    words = c.words(first)
+    for i in 0..c.files.len() {
+        let path = c.files[i].path.clone()
+        if changed.contains(path) || !holds_word(c.files[i].tree.text, words) { continue }
+        let u = Uses { names: [], line: 0, count: 0 }
+        for (name, line) in c.uses(i, first, words) { u.add(name, line) }
+        if u.count > 0 { out.uses.insert(path, move u) }
+    }
+}
+
+priv fn is_word(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b >= 128 }
+
+priv fn holds_word(text: [u8], words: Set<str>) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        if !is_word(text[i]) { i += 1; continue }
+        let from = i
+        while i < text.len() && is_word(text[i]) { i += 1 }
+        if words.contains_bytes(text[from..i]) { return true }
+    }
+    false
+}
+
+priv fn follow_modules(mut blobs: Blobs, edits: Vec<(str, Vec<Edit>)>, changed: Set<str>, mut out: Reach) needs { TreeSitter } {
+    blobs.at = 0
+    let files: Set<str> = Set.new()
+    let sources: Vec<Blob> = []
+    let place: Map<str, u64> = Map.new()
+    let configs: Vec<Blob> = []
+    while blobs.next() is .Some(b) {
+        let _ = files.insert(b.path.clone())
+        if is_module_config(b.path) { configs.push(b.clone()) }
+        if grammar_of(b.path).is_some() && b.to - b.from <= MOST_BYTES {
+            place.insert(b.path.clone(), sources.len())
+            sources.push(b)
+        }
+    }
+    let m = Modules.new(move files)
+    for c in configs { m.learn(c.path, blobs.raw[c.from..c.to]) }
+    // who may import whom
+    let importers: Map<str, Vec<u64>> = Map.new()
+    let known: Map<str, Option<str>> = Map.new()
+    for i in 0..sources.len() {
+        for to in leads_in(blobs.raw[sources[i].from..sources[i].to], sources[i].path, m, mut known) {
+            let list = importers.remove(to) ?? Vec.new<u64>()
+            list.push(i)
+            importers.insert(to.clone(), move list)
+        }
+    }
+
+    let kinds = [kinds_of(0), kinds_of(1)]
+    let touched: Map<str, Set<str>> = Map.new()
+    let due: Vec<(str, Vec<str>)> = []
+    for (path, list) in edits {
+        // nobody imports it, so there is nothing to follow
+        if !importers.contains(path) { continue }
+        let i = place.lookup(path) ?? continue
+        let names = touched_exports(tree_at(blobs, sources[i], kinds), list)
+        for n in names { out.touched.push("$path $n") }
+        if !names.is_empty() { due.push((path.clone(), move names)) }
+    }
+    // a file that exports a touched name on is followed as if it were touched itself
+    while !due.is_empty() {
+        let (path, names) = due.pop() ?? break
+        let all = touched.remove(path) ?? Set.new<str>()
+        let fresh: Set<str> = Set.new()
+        for n in names { if all.insert(n.clone()) { let _ = fresh.insert(n.clone()) } }
+        touched.insert(path.clone(), move all)
+        if fresh.is_empty() { continue }
+        for i in importers.lookup(path) ?? Vec.new<u64>() {
+            let user = sources[i].path.clone()
+            if user == path { continue }
+            let found = uses_in(tree_at(blobs, sources[i], kinds), fresh, { spec => (m.resolve(user, spec) ?? "") == path })
+            if !found.passed.is_empty() { due.push((user.clone(), found.passed.clone())) }
+            if found.uses.is_empty() || changed.contains(user) { continue }
+            let u = out.uses.remove(user) ?? Uses { names: [], line: 0, count: 0 }
+            for (name, line) in found.uses { u.add(if name == "default" { shown_name(path) } else { name.clone() }, line) }
+            out.uses.insert(user, move u)
+        }
+    }
+}
+
+test "hunks give new-side lines" {
+    let got = edits_in("@@ -3 +3,2 @@ fn a\n+x\n+y\n@@ -9,2 +10,0 @@\n-z\n")
+    assert got == [Edit { line: 3, gap: false }, Edit { line: 4, gap: false }, Edit { line: 10, gap: true }].to_vec()
+}
+
+priv fn tree_of(text: str) -> Tree<Kinds> needs { TreeSitter } { Tree { k: kinds_of(0), text: std.bytes.of_str(text), nodes: parsed(0, std.bytes.of_str(text)) } }
+
+priv fn touched_at(text: str, line: u64) -> Vec<str> needs { TreeSitter } { touched_exports(tree_of(text), [Edit { line, gap: false }].to_vec()) }
+
+test "an edit touches the export around it" {
+    provide { TreeSitter } {
+        let text = "// about\nexport class Cart {\n  // note\n  total() { return sum(1) }\n}\nfunction sum(x: number) {\n  return x\n}\nexport const other = 1, more = 2\nexport default () => 3\nfunction late() {}\nexport { late as soon }\n"
+        assert touched_at(text, 4) == ["Cart"].to_vec()
+        assert touched_at(text, 3).is_empty()
+        assert touched_at(text, 1).is_empty()
+        // `sum` is private, so its edit is felt through Cart
+        assert touched_at(text, 7) == ["Cart"].to_vec()
+        assert touched_at(text, 10) == ["default"].to_vec()
+        assert touched_at(text, 11) == ["soon"].to_vec()
+    }
+}
+
+priv fn found_in(text: str) -> Found needs { TreeSitter } {
+    let names: Set<str> = Set.new()
+    for n in ["load", "Shape", "default"] { let _ = names.insert(n.clone()) }
+    uses_in(tree_of(text), names, { spec => spec == "./x" })
+}
+
+test "only real uses of the touched names count" {
+    provide { TreeSitter } {
+        assert found_in("import { load } from './x'\n\nload()\n").uses == [("load", 3u64)].to_vec()
+        assert found_in("import { load as get } from './x'\nget()\n").uses == [("load", 2u64)].to_vec()
+        assert found_in("import * as x from './x'\nx.save(); x.load(); y.load()\nlet s: x.Shape").uses == [("load", 2u64), ("Shape", 3u64)].to_vec()
+        assert found_in("import X from './x'\nX()\n").uses == [("default", 2u64)].to_vec()
+        assert found_in("const { load } = await import('./x')\n").uses == [("load", 1u64)].to_vec()
+        assert found_in("const m = await import('./x')\nm.load()\n").uses == [("load", 2u64)].to_vec()
+        assert found_in("const P = lazy(() => import('./x').then((m) => ({ default: m.Shape })))\n").uses.any({ e => e.0 == "Shape" })
+        // the same name from elsewhere, another name from there, and a mere mention
+        assert found_in("import { load } from './y'\nload()\n").uses.is_empty()
+        assert found_in("import { save } from './x'\nsave(); a.load()\n").uses.is_empty()
+        assert found_in("// load from './x'\nconst s = 'load'\n").uses.is_empty()
+    }
+}
+
+test "exporting a name on passes the change along" {
+    provide { TreeSitter } {
+        assert found_in("export { load as fetchIt } from './x'\n").passed == ["fetchIt"].to_vec()
+        assert found_in("import { load } from './x'\nexport { load }\n").passed == ["load"].to_vec()
+        assert found_in("export * from './x'\n").passed.len() == 2
+        assert found_in("export * as all from './x'\n").passed == ["all"].to_vec()
+    }
+}
