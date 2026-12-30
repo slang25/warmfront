@@ -47,6 +47,15 @@ jobs:
         run: |
           ./warmfront check
           ./warmfront render --base HEAD~1 --out "$RUNNER_TEMP/drawn" || [[ $(git rev-list --count HEAD) == 1 ]]
+      - name: Follow a change to the files that use it
+        run: |
+          exe=$PWD/warmfront; cd "$(mktemp -d)"; git init -q
+          git config user.name t; git config user.email t@example.com
+          echo 'export const load = () => 1' > a.ts; printf "import { load } from './a'\nload()\n" > b.ts
+          echo 'class A { public int One() => 1; }' > A.cs; echo 'class B { int F(A a) => a.One(); }' > B.cs
+          git add -A; git commit -qm one; sed -i.bak 's/1/2/' a.ts A.cs; git commit -qam two
+          "$exe" reach --base HEAD~1 | tee reach.txt
+          grep -q 'used b.ts:2 load' reach.txt && grep -q 'used B.cs:1 A.One' reach.txt
       - name: Try the action
         if: runner.os == 'Linux'
         run: action/test.sh ./warmfront
