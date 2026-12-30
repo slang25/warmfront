@@ -7,7 +7,6 @@ pub struct Theme {
     pub heat: Vec<str>, pub contour: str,
     /// the same for the files that use the change, and the dot on each
     pub rain: Vec<str>, pub rain_mark: str,
-    pub link: str,
     /// lines added and deleted
     pub plus: str, pub minus: str, pub mark: str, pub mark_line: str,
     /// a drawing to open by itself: it fills the window and names files under the pointer
@@ -19,7 +18,7 @@ pub fn Theme.light() -> Theme {
         page: "#ffffff", cell: "#f6f8fa", cell_hot: "#ffffff", line: "#d8dee4", tile: "#e9edf1",
         ink: "#1f2328", soft: "#59636e", faint: "#8b949e",
         heat: ["#fde0cb", "#f9b98c", "#f47230", "#c8480f", "#8a2a08"].to_vec(), contour: "#8a2a08",
-        rain: ["#dff0e2", "#a9d8b4", "#5fae75"].to_vec(), rain_mark: "#1a7f45", link: "#0969da", plus: "#1a7f37", minus: "#d1242f", mark: "#ffffff", mark_line: "#1f2328", live: false,
+        rain: ["#dff0e2", "#a9d8b4", "#5fae75"].to_vec(), rain_mark: "#1a7f45", plus: "#1a7f37", minus: "#d1242f", mark: "#ffffff", mark_line: "#1f2328", live: false,
     }
 }
 
@@ -28,7 +27,7 @@ pub fn Theme.dark() -> Theme {
         page: "#0d1117", cell: "#12171e", cell_hot: "#161b22", line: "#2a313a", tile: "#1f262e",
         ink: "#f0f6fc", soft: "#9198a1", faint: "#656c76",
         heat: ["#3b2216", "#7a3413", "#b34a14", "#e76624", "#ffb488"].to_vec(), contour: "#ffb488",
-        rain: ["#16291f", "#245a3d", "#3f9d6b"].to_vec(), rain_mark: "#7fe0a5", link: "#4493f8", plus: "#3fb950", minus: "#f85149", mark: "#0d1117", mark_line: "#f0f6fc", live: false,
+        rain: ["#16291f", "#245a3d", "#3f9d6b"].to_vec(), rain_mark: "#7fe0a5", plus: "#3fb950", minus: "#f85149", mark: "#0d1117", mark_line: "#f0f6fc", live: false,
     }
 }
 
@@ -38,12 +37,12 @@ pub fn Theme.live() -> Theme {
         page: "var(--page)", cell: "var(--cell)", cell_hot: "var(--cell-hot)", line: "var(--line)", tile: "var(--tile)",
         ink: "var(--ink)", soft: "var(--soft)", faint: "var(--faint)",
         heat: ["var(--h0)", "var(--h1)", "var(--h2)", "var(--h3)", "var(--h4)"].to_vec(), contour: "var(--contour)",
-        rain: ["var(--r0)", "var(--r1)", "var(--r2)"].to_vec(), rain_mark: "var(--rain-mark)", link: "var(--link)", plus: "var(--plus)", minus: "var(--minus)", mark: "var(--mark)", mark_line: "var(--mark-line)", live: true,
+        rain: ["var(--r0)", "var(--r1)", "var(--r2)"].to_vec(), rain_mark: "var(--rain-mark)", plus: "var(--plus)", minus: "var(--minus)", mark: "var(--mark)", mark_line: "var(--mark-line)", live: true,
     }
 }
 
 priv fn variables(t: Theme) -> str {
-    let o = "--page:${t.page};--cell:${t.cell};--cell-hot:${t.cell_hot};--line:${t.line};--tile:${t.tile};--ink:${t.ink};--soft:${t.soft};--faint:${t.faint};--contour:${t.contour};--rain-mark:${t.rain_mark};--link:${t.link};--plus:${t.plus};--minus:${t.minus};--mark:${t.mark};--mark-line:${t.mark_line}"
+    let o = "--page:${t.page};--cell:${t.cell};--cell-hot:${t.cell_hot};--line:${t.line};--tile:${t.tile};--ink:${t.ink};--soft:${t.soft};--faint:${t.faint};--contour:${t.contour};--rain-mark:${t.rain_mark};--plus:${t.plus};--minus:${t.minus};--mark:${t.mark};--mark-line:${t.mark_line}"
     for l in 0..5 { o.push(";--h$l:${t.heat[l]}") }
     for l in 0..3 { o.push(";--r$l:${t.rain[l]}") }
     o
@@ -51,20 +50,28 @@ priv fn variables(t: Theme) -> str {
 
 /// GitHub serves raw files with scripts off and inline styles on, so the hover is all CSS.
 priv fn live_style() -> str {
-    let hover = ".t{visibility:hidden}.f:hover .t{visibility:visible}a.f:hover text:first-of-type{text-decoration:underline}svg:has(.f:hover) .f:not(:hover){pointer-events:none}.f>:first-child{fill:transparent;stroke:none}.f:hover>:first-child{stroke:var(--ink);stroke-width:1.5}"
+    let hover = ".t{visibility:hidden;pointer-events:none}.f:hover .t{visibility:visible}.f>:first-child{fill:transparent;stroke:none}.f:hover>:first-child{stroke:var(--ink);stroke-width:1.5}"
     "<style>:root{${variables(Theme.light())};background:var(--page)}@media(prefers-color-scheme:dark){:root{${variables(Theme.dark())}}}$hover</style>\n"
 }
 
-/// Where files can be read: a repository's page on GitHub and the two commits compared. An empty
-/// `site` means nowhere, and then nothing links.
-pub struct Links { pub site: str = "", pub head: str = "", pub base: str = "" }
+/// Where files can be read: a repository's page on GitHub, the two commits compared and the number
+/// of the pull request, if there is one. An empty `site` means nowhere, and then nothing links.
+pub struct Links { pub site: str = "", pub head: str = "", pub base: str = "", pub pull: str = "" }
 
-/// The page of `path`; a deleted file still has one at the base.
-pub fn page_of(l: Links, path: str, deleted: bool) -> str {
+/// The page of `path` at the head.
+pub fn page_of(l: Links, path: str) -> str {
     if l.site.is_empty() { return "" }
-    let url = "${l.site}/blob/${if deleted { l.base } else { l.head }}/"
+    let url = "${l.site}/blob/${l.head}/"
     std.enc.push_percent(mut url, path, .Path)
     url
+}
+
+/// Where the change to `path` is shown, in the pull request or else between the two commits.
+/// GitHub names each file's place on those pages by the SHA-256 of its path.
+pub fn diff_of(l: Links, path: str) -> str {
+    if l.site.is_empty() { return "" }
+    let page = if l.pull.is_empty() { "compare/${l.base}...${l.head}" } else { "pull/${l.pull}/files" }
+    "${l.site}/$page#diff-${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(path)))}"
 }
 
 /// The GitHub page of a git remote, without any sign-in the remote carries; "" for other hosts.
@@ -287,7 +294,7 @@ pub fn svg(s: Scene, t: Theme) -> str {
         let said = "unchanged, uses $names ${if uses.count == 1 { "on" } else { "from" }} line ${uses.line}"
         o.push("<circle cx=\"${n1(x)}\" cy=\"${n1(y)}\" r=\"2\" fill=\"${t.rain_mark}\" stroke=\"${t.page}\" stroke-width=\".8\">${if t.live { "" } else { "<title>${escaped(path)} ${escaped(said)}</title>" }}</circle>")
         if t.live {
-            let page = page_of(s.links, path, false)
+            let page = page_of(s.links, path)
             push_hover(mut hover, t, x, y, reach_of(points, s.change.len() + j), path, said, if page.is_empty() { page } else { "$page#L${uses.line}" })
         }
         taken.push(Rect { x: x - 2.5, y: y - 2.5, w: 5.0, h: 5.0 })
@@ -302,7 +309,7 @@ pub fn svg(s: Scene, t: Theme) -> str {
         push_mark(mut o, t, c.status, x, y, if t.live { "" } else { "<title>${escaped(c.path)} $lines</title>" })
         if t.live {
             let kind = match c.status { .Modified => "modified", .Added => "added", .Deleted => "deleted" }
-            push_hover(mut hover, t, x, y, reach_of(points, k), c.path, "$kind, $lines", page_of(s.links, c.path, c.status == .Deleted))
+            push_hover(mut hover, t, x, y, reach_of(points, k), c.path, "$kind, $lines", diff_of(s.links, c.path))
         }
         taken.push(Rect { x: x - 4.0, y: y - 4.0, w: 8.0, h: 8.0 })
     }
@@ -344,25 +351,21 @@ priv fn tallied(t: Theme, s: str) -> str {
     std.text.join(out, " ")
 }
 
-/// An unseen circle of radius `r` that shows a two-line note beside it while the pointer is on either.
-/// Both open `page`, if there is one, and the note reaches the circle so the pointer can cross over.
+/// An unseen circle of radius `r` that shows a two-line note beside it while the pointer is on it and
+/// opens `page`, if there is one, on a click. The note itself lets the pointer through.
 priv fn push_hover(mut o: str, t: Theme, cx: f64, cy: f64, r: f64, path: str, note: str, page: str) {
     let at = Rect { x: cx - r, y: cy - r, w: 2.0 * r, h: 2.0 * r }
-    let icon = if page.is_empty() { 0.0 } else { 18.0 }
-    let most = WIDTH - 2.0 * PAD - 20.0 - icon
+    let most = WIDTH - 2.0 * PAD - 20.0
     let first = fitted(path, 12.0, most)
     let second = fitted(note, 12.0, most)
-    let w = std.f64.max(text_width(first, 12.0) + icon, text_width(second, 12.0)) + 20.0
+    let w = std.f64.max(text_width(first, 12.0), text_width(second, 12.0)) + 20.0
     let h: f64 = 40.0
     let x = std.f64.clamp(at.cx() - w / 2.0, PAD, WIDTH - PAD - w)
-    let above = at.y - h - 6.0 > 4.0
-    let y = if above { at.y - h - 6.0 } else { at.y + at.h + 6.0 }
+    let y = if at.y - h - 6.0 > 4.0 { at.y - h - 6.0 } else { at.y + at.h + 6.0 }
     let (tag, close) = if page.is_empty() { ("<g class=\"f\"", "</g></g>\n") } else { ("<a class=\"f\" href=\"${escaped(page)}\"", "</g></a>\n") }
-    o.push("$tag><circle cx=\"${n1(cx)}\" cy=\"${n1(cy)}\" r=\"${n1(r)}\"/><g class=\"t\" font-size=\"12\"><path d=\"M${n1(at.x)} ${n1(if above { y + h - 1.0 } else { at.y + at.h - 1.0 })}h${n1(at.w)}v8h-${n1(at.w)}z\" fill=\"transparent\"/>")
+    o.push("$tag><circle cx=\"${n1(cx)}\" cy=\"${n1(cy)}\" r=\"${n1(r)}\"/><g class=\"t\" font-size=\"12\">")
     o.push("<rect x=\"${n1(x)}\" y=\"${n1(y)}\" width=\"${n1(w)}\" height=\"${n1(h)}\" rx=\"6\" fill=\"${t.page}\" stroke=\"${t.soft}\"/>")
-    o.push("<text x=\"${n1(x + 10.0)}\" y=\"${n1(y + 16.5)}\" fill=\"${if page.is_empty() { t.ink } else { t.link }}\">${escaped(first)}</text>")
-    // a box with an arrow leaving it, pinned to the right so a path that prints wide cannot meet it
-    if !page.is_empty() { o.push("<path d=\"M${n1(x + w - 14.5)} ${n1(y + 8.5)}h-4.5v9h9v-4.5m-4 -5h4.5v4.5m0 -4.5l-5.5 5.5\" fill=\"none\" stroke=\"${t.link}\" stroke-width=\"1.3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>") }
+    o.push("<text x=\"${n1(x + 10.0)}\" y=\"${n1(y + 16.5)}\" fill=\"${t.ink}\">${escaped(first)}</text>")
     o.push("<text x=\"${n1(x + 10.0)}\" y=\"${n1(y + 31.5)}\" fill=\"${t.soft}\">${tallied(t, second)}</text>$close")
 }
 
@@ -472,12 +475,14 @@ test "the live drawing suits both themes and answers the pointer" {
     let change = [Change { path: "docs/a&b.md", added: 40, deleted: 2, status: .Modified }].to_vec()
     let reach: Map<str, Uses> = Map.new()
     reach.insert("src/page.ts", Uses { names: ["cartTotal"], line: 7, count: 1 })
-    let s = scene_of(weighed(sample(), files), "Fix", move files, move change, move reach, Links { site: "https://github.com/o/r", head: "abc", base: "def" })
+    let s = scene_of(weighed(sample(), files), "Fix", move files, move change, move reach, Links { site: "https://github.com/o/r", head: "abc", base: "def", pull: "5" })
     let d = svg(s, Theme.live())
     assert std.text.count(d, "class=\"f\"") == 2
     assert d.contains("docs/a&amp;b.md</text>") && d.contains("modified, <tspan fill=\"var(--plus)\">+40</tspan>")
     assert d.contains("unchanged, uses cartTotal on line 7")
-    assert d.contains("href=\"https://github.com/o/r/blob/abc/docs/a%26b.md\"") || d.contains("href=\"https://github.com/o/r/blob/abc/docs/a&amp;b.md\"")
+    // what the change touches opens its diff; what only uses it has none, so it opens the line
+    assert d.contains("href=\"https://github.com/o/r/pull/5/files#diff-3e1d8fcfc8885216aa7073e915ce3f6abfd0ff47124f99bf660563ed719c2299\"")
+    assert d.contains("href=\"https://github.com/o/r/blob/abc/src/page.ts#L7\"")
     assert d.contains("prefers-color-scheme:dark") && d.contains("--page:#0d1117")
     assert !svg(s, Theme.light()).contains("<style>")
 }
@@ -485,5 +490,11 @@ test "the live drawing suits both themes and answers the pointer" {
 test "a remote gives its page and never its sign-in" {
     for r in ["https://github.com/o/r", "https://github.com/o/r.git", "git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "https://x-access-token:secret@github.com/o/r"] { assert site_of(r) == "https://github.com/o/r" }
     for r in ["", "https://gitlab.com/o/r", "https://notgithub.com/o/r", "https://github.com.evil.io/o/r", "/srv/github.com/o/r"] { assert site_of(r) == "" }
-    assert page_of(Links { site: "https://github.com/o/r", head: "h", base: "b" }, "a b/c#d?.ts", true) == "https://github.com/o/r/blob/b/a%20b/c%23d%3F.ts"
+}
+
+test "a file's page and its diff" {
+    let l = Links { site: "https://github.com/o/r", head: "h", base: "b" }
+    assert page_of(l, "a b/c#d?.ts") == "https://github.com/o/r/blob/h/a%20b/c%23d%3F.ts"
+    assert diff_of(l, "README.md") == "https://github.com/o/r/compare/b...h#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5"
+    assert diff_of(Links {}, "README.md") == "" && page_of(Links {}, "README.md") == ""
 }

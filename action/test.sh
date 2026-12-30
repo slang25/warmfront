@@ -47,6 +47,7 @@ draw() { # from, our comment's id
 
 draw o/r ""
 grep -q "/raw/c0de/live.svg" "$t/body" || fail "the drawings are not linked"
+grep -q "/o/r/pull/7/files#diff-072fc23b941d05af2383888f292b78e406e0e82a4a3f8ee698113dd9bcc79e5f" "$t/blob" || fail "the changed file does not open its diff"
 grep -q "1 file changed" "$t/body" || fail "the change is counted from the wrong commit"
 grep -q "src/b.ts" "$t/body" || fail "the file that uses the change is not listed"
 grep -q "^api repos/o/r/issues/7/comments" "$t/log" || fail "no comment was made"
