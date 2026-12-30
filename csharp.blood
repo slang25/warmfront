@@ -966,8 +966,7 @@ pub fn Cs.widen(c: Cs, mut t: CsTouched) {
             if t.members.contains(other) { continue }
             let o = c.members[other]
             let f = c.files[o.at.file]
-            let uses = false
-            for i in o.at.node..f.end(o.at.node) { if f.kind(i) == c.k.identifier && f.said(i) == name { uses = true; break } }
+            let uses = for i in o.at.node..f.end(o.at.node) { if f.kind(i) == c.k.identifier && f.said(i) == name { break true } } else { false }
             if !uses { continue }
             let _ = t.members.insert(other)
             if o.hidden && o.name != ".ctor" { due.push(other) }
@@ -1141,8 +1140,7 @@ priv fn Cs.guess(c: Cs, file: u64, word: str, count: u64, t: CsTouched) -> Vec<s
         if std.bytes.find(f.tree.text, 0, f.tree.text.len(), std.bytes.of_str(c.types[e.owner].name)) == f.tree.text.len() || c.sees(file, c.types[e.owner].scope) == 0 { continue }
         let family = c.ancestors(e.owner)
         family.push(e.owner)
-        let other = false
-        for x in 0..c.members.len() { if c.members[x].name == word && !family.any({ a => a == c.members[x].owner }) && !c.ancestors(c.members[x].owner).any({ a => family.any({ b => a == b }) }) { other = true; break } }
+        let other = for x in 0..c.members.len() { if c.members[x].name == word && !family.any({ a => a == c.members[x].owner }) && !c.ancestors(c.members[x].owner).any({ a => family.any({ b => a == b }) }) { break true } } else { false }
         if !other { return [c.shown(m)] }
     }
     []
